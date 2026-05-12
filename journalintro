@@ -1,0 +1,32 @@
+Journal commands (j shortcut)
+
+  j log              # Interactive session — enter trades one by one
+  j add -p 35        # Quick-add a single trade (positive = gain)
+  j add -p -22       # Quick-add a loss
+  j close            # Close session → runs compliance check + pattern scan
+  j review           # AI post-session review in D's voice
+  j preflight        # ⚡ Run BEFORE trading — shows patterns + weekly status
+  j patterns         # Show all detected behavioral patterns
+  j history          # Session history with compliance table
+  j stats            # Overall P&L + compliance stats
+  j sync             # Pull trades from Robinhood automatically
+
+  Typical daily flow:
+  1. j preflight before you trade
+  2. j add -p [amount] after each trade (or j log for full interactive entry)
+  3. j close when done
+  4. j review for D's post-session breakdown
+
+
+Run that from /Users/ll/AiAgent. Commands:
+
+  - python -m journal log — interactive session logger
+  - python -m journal add -p 35 — quick-add a trade
+  - python -m journal close — close session + compliance check
+  - python -m journal review — D's AI post-session breakdown
+  - python -m journal preflight — pre-session briefing
+  - python -m journal stats — overall stats
+  - python -m journal history — session history 
+
+
+close is main 

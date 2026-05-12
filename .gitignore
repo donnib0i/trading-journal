@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+*.db
+*.sqlite
+.rh_creds
+.tokens/
+*.pickle
+.env
