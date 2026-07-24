@@ -77,7 +77,76 @@ def init_db() -> None:
             created_at  TEXT DEFAULT (datetime('now')),
             updated_at  TEXT DEFAULT (datetime('now'))
         );
+
+        -- Key-value store. Holds which Robinhood account the journal currently
+        -- represents (active_account), per-account nicknames, and which account
+        -- gets 0DTE compliance grading (graded_account). The journal holds ONE
+        -- account's data at a time; switching accounts wipes and rebuilds.
+        CREATE TABLE IF NOT EXISTS meta (
+            key   TEXT PRIMARY KEY,
+            value TEXT NOT NULL DEFAULT ''
+        );
         """)
+
+
+# ── Meta / account ops ───────────────────────────────────────────────────────
+
+def get_meta(key: str, default=None):
+    with get_conn() as conn:
+        row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else default
+
+
+def set_meta(key: str, value: str) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, str(value)),
+        )
+
+
+def get_active_account() -> Optional[str]:
+    return get_meta("active_account", None)
+
+
+def set_active_account(account_number: str) -> None:
+    set_meta("active_account", account_number)
+
+
+def get_graded_account() -> Optional[str]:
+    return get_meta("graded_account", None)
+
+
+def set_graded_account(account_number: str) -> None:
+    set_meta("graded_account", account_number)
+
+
+def get_account_nicknames() -> dict:
+    raw = get_meta("account_nicknames", "{}")
+    try:
+        return json.loads(raw)
+    except (ValueError, TypeError):
+        return {}
+
+
+def set_account_nickname(account_number: str, nickname: str) -> None:
+    nicks = get_account_nicknames()
+    nicks[account_number] = nickname
+    set_meta("account_nicknames", json.dumps(nicks))
+
+
+def wipe_all_trade_data() -> None:
+    """
+    Delete ALL trade data (sessions, trades, violations, patterns) — used when
+    switching the active account. Does NOT touch the `meta` table, so nicknames
+    and account settings survive the switch.
+    """
+    with get_conn() as conn:
+        conn.execute("DELETE FROM violations")
+        conn.execute("DELETE FROM trades")
+        conn.execute("DELETE FROM patterns")
+        conn.execute("DELETE FROM sessions")
 
 
 # ── Session ops ──────────────────────────────────────────────────────────────

@@ -11,7 +11,8 @@ Commands:
   preflight Pre-session warning — patterns + weekly status
   patterns  Show detected behavioral patterns
   history   Session history with compliance stats
-  sync      Sync trades from Robinhood
+  sync      Sync option trades from a chosen Robinhood account (verified)
+  accounts  List accounts, set nicknames / graded account
   login     Save Robinhood credentials
   stats     Overall stats and compliance rate
 """
@@ -68,6 +69,99 @@ def pnl_color(pnl: float) -> str:
         return f"[yellow]${pnl:.2f}[/yellow]"
     else:
         return f"[bold red]${pnl:.2f}[/bold red]"
+
+
+def account_header() -> str:
+    """One-line label for the account the journal currently represents."""
+    active = db.get_active_account()
+    if not active:
+        return "[dim]Journal: no account synced yet — run `j sync`[/dim]"
+    nick = db.get_account_nicknames().get(active)
+    graded = " [green]· graded[/green]" if active == db.get_graded_account() else ""
+    label = nick or "account"
+    return f"[bold]Journal:[/bold] {label} (#…{active[-4:]}){graded}"
+
+
+def _print_preview_table(data: dict, acct_label: str, graded: bool) -> None:
+    """Render the dry-run trade preview the user verifies against Robinhood."""
+    flat = data["flat"]
+    grade_tag = "[green]yes[/green]" if graded else "[dim]no[/dim]"
+    p(f"\n[bold]ACCOUNT:[/bold] {acct_label}   [dim]graded:[/dim] {grade_tag}")
+
+    if not flat:
+        p("[yellow]No filled option trades found for this account.[/yellow]")
+        return
+
+    if HAS_RICH:
+        table = Table(box=box.SIMPLE_HEAVY)
+        table.add_column("Date")
+        table.add_column("Sym")
+        table.add_column("Type")
+        table.add_column("Qty", justify="right")
+        table.add_column("P&L", justify="right")
+        table.add_column("Running", justify="right")
+        table.add_column("Order")
+        running = 0.0
+        for t in flat:
+            running += t["pnl"]
+            order_id = t.get("notes", "").replace("order:", "").split()[0] if t.get("notes") else ""
+            table.add_row(
+                t["date"], t.get("symbol", ""), t.get("side", ""),
+                f"{t.get('qty', 0):g}",
+                pnl_color(t["pnl"]), pnl_color(round(running, 2)), order_id,
+            )
+        console.print(table)
+    else:
+        running = 0.0
+        for t in flat:
+            running += t["pnl"]
+            click.echo(f"{t['date']}  {t.get('symbol',''):5} {t.get('side',''):4} "
+                       f"x{t.get('qty',0):g}  ${t['pnl']:+.2f}  (run ${running:+.2f})")
+
+    p(f"\n[bold]TOTAL: {pnl_color(data['total_pnl'])}[/bold]   "
+      f"({data['trade_count']} trades, {data['day_count']} days)")
+
+
+def _pick_account():
+    """Interactive account picker. Returns account_number or None."""
+    p("[dim]Loading Robinhood accounts…[/dim]")
+    res = ingest.list_accounts()
+    if "error" in res:
+        p(f"[red]{res['error']}[/red]")
+        return None
+    accounts = res["accounts"]
+    if not accounts:
+        p("[red]No accounts found.[/red]")
+        return None
+
+    p("\n[bold]YOUR ROBINHOOD ACCOUNTS[/bold]")
+    for i, a in enumerate(accounts, 1):
+        nick = f" [cyan]{a['nickname']}[/cyan]" if a["nickname"] else ""
+        oc = a["option_order_count"]
+        oc_txt = f"{oc} option orders" if oc >= 0 else "option count n/a"
+        marks = []
+        if a["is_active"]:
+            marks.append("[green]active[/green]")
+        if a["is_graded"]:
+            marks.append("[yellow]graded[/yellow]")
+        mark_txt = f"  ({', '.join(marks)})" if marks else ""
+        p(f"  [{i}] #…{a['masked']}  {a['acct_type']}{nick}  [dim]{oc_txt}[/dim]{mark_txt}")
+
+    choice = click.prompt("\nPick account #", type=int, default=1)
+    if choice < 1 or choice > len(accounts):
+        p("[red]Invalid choice.[/red]")
+        return None
+    chosen = accounts[choice - 1]
+    number = chosen["account_number"]
+
+    # First time seeing this account → name it + decide grading
+    if not chosen["nickname"]:
+        nickname = click.prompt("Name this account (e.g. options / longterm / roth)").strip().lower()
+        if nickname:
+            db.set_account_nickname(number, nickname)
+        if click.confirm("Apply your 0DTE compliance rules ($100/-$75) to this account?", default=False):
+            db.set_graded_account(number)
+    return number
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
@@ -375,6 +469,7 @@ def history(limit):
         p("[dim]No sessions logged yet.[/dim]")
         return
 
+    p(account_header())
     p(f"\n[bold]SESSION HISTORY (last {min(limit, len(sessions))})[/bold]")
 
     if HAS_RICH:
@@ -435,22 +530,89 @@ def history(limit):
 
 
 @cli.command()
-@click.option("--date", "-d", "day", default=None)
-def sync(day):
-    """Sync trades from Robinhood for a given date."""
-    day = day or date.today().isoformat()
-    p(f"[dim]Syncing {day} from Robinhood...[/dim]")
+@click.option("--account", "-a", "account", default=None,
+              help="Account nickname or number tail (skips the picker)")
+@click.option("--date", "-d", "day", default=None,
+              help="Single-day top-up of the ACTIVE account only")
+@click.option("--yes", "-y", is_flag=True, default=False, help="Skip write confirmation")
+def sync(account, day, yes):
+    """Sync option trades from a chosen Robinhood account (verified, one account at a time)."""
 
-    result = ingest.ingest_robinhood_session(day)
-
-    if "error" in result:
-        p(f"[red]{result['error']}[/red]")
+    # ── Single-day top-up of the active account ──
+    if day:
+        active = db.get_active_account()
+        if not active:
+            p("[red]No active account. Run `j sync` (no --date) to choose one first.[/red]")
+            return
+        p(f"[dim]Syncing {day} for active account #…{active[-4:]}…[/dim]")
+        result = ingest.ingest_robinhood_session(day, account_number=active)
+        if "error" in result:
+            p(f"[red]{result['error']}[/red]")
+            return
+        if "message" in result:
+            p(f"[yellow]{result['message']}[/yellow]")
+            return
+        _print_session_result(result)
         return
-    if "message" in result:
-        p(f"[yellow]{result['message']}[/yellow]")
+
+    # ── Full account import (pick → preview → confirm → write) ──
+    if account:
+        number = ingest.resolve_account(account)
+        if not number:
+            p(f"[red]No account matches '{account}'. Run `j accounts` to see options.[/red]")
+            return
+    else:
+        number = _pick_account()
+        if not number:
+            return
+
+    nicknames = db.get_account_nicknames()
+    acct_label = f"{nicknames.get(number, 'account')} (#…{number[-4:]})"
+
+    p(f"[dim]Fetching option history for {acct_label}…[/dim]")
+    data = ingest.sync_account_history(number)
+    if "error" in data:
+        p(f"[red]{data['error']}[/red]")
         return
 
-    _print_session_result(result)
+    graded = number == db.get_graded_account()
+    _print_preview_table(data, acct_label, graded)
+
+    if data["trade_count"] == 0:
+        return
+
+    # Replace guard — clear data belonging to a different (or legacy merged) account
+    active = db.get_active_account()
+    existing_sessions = len(db.get_sessions(limit=100000))
+    needs_replace = (active != number) and existing_sessions > 0
+    if needs_replace:
+        if active:
+            cur = f"{nicknames.get(active, 'account')} #…{active[-4:]}"
+        else:
+            cur = "legacy mixed-account data"
+        if not click.confirm(
+            f"\n[!] This REPLACES the current journal ({cur}, {existing_sessions} "
+            f"sessions) with {acct_label}. Continue?",
+            default=False,
+        ):
+            p("[yellow]Aborted. Nothing changed.[/yellow]")
+            return
+
+    if not yes and not click.confirm("\nWrite these trades to the journal?", default=False):
+        p("[yellow]Aborted. Nothing changed.[/yellow]")
+        return
+
+    if needs_replace:
+        db.wipe_all_trade_data()
+    db.set_active_account(number)
+
+    res = ingest.write_trade_map(data["trade_map"], graded=graded)
+    p(f"\n[green]Synced {res['sessions']} sessions, {res['trades']} trades "
+      f"for {acct_label}.[/green]")
+    if not graded:
+        p("[dim]Stored as P&L record only (compliance rules not applied).[/dim]")
+    if res.get("errors"):
+        p(f"[yellow]{len(res['errors'])} date(s) had errors: {res['errors'][:3]}[/yellow]")
 
 
 @cli.command()
@@ -484,37 +646,67 @@ def login(import_history):
         p(f"[red]Login failed: {e}[/red]")
         return
 
-    if import_history or click.confirm("\nImport all trade history from Robinhood?", default=True):
-        p("[dim]Fetching all orders — this may take a moment...[/dim]")
-        result = ingest.ingest_all_history()
-        if "error" in result:
-            p(f"[red]{result['error']}[/red]")
-        else:
-            p(f"[green]Imported {result['sessions']} sessions, {result['trades']} trades.[/green]")
-            if result.get("errors"):
-                p(f"[yellow]Errors on {len(result['errors'])} date(s): {result['errors'][:3]}[/yellow]")
+    if import_history or click.confirm("\nImport option history from an account now?", default=True):
+        # Route through the account-scoped, verified flow — no merged import.
+        ctx = click.get_current_context()
+        ctx.invoke(sync)
+
+
+@cli.command()
+@click.option("--rename", "rename", nargs=2, default=None,
+              metavar="ACCT NAME", help="Set a nickname: --rename 7844 longterm")
+@click.option("--set-graded", "set_graded", default=None,
+              metavar="ACCT", help="Designate the 0DTE-graded account")
+def accounts(rename, set_graded):
+    """List Robinhood accounts, or rename / set the graded account."""
+    if rename:
+        selector, name = rename
+        number = ingest.resolve_account(selector)
+        if not number:
+            p(f"[red]No account matches '{selector}'.[/red]")
+            return
+        db.set_account_nickname(number, name.strip().lower())
+        p(f"[green]#…{number[-4:]} → '{name.strip().lower()}'[/green]")
+        return
+
+    if set_graded:
+        number = ingest.resolve_account(set_graded)
+        if not number:
+            p(f"[red]No account matches '{set_graded}'.[/red]")
+            return
+        db.set_graded_account(number)
+        p(f"[green]Graded account set to #…{number[-4:]}.[/green]")
+        return
+
+    res = ingest.list_accounts()
+    if "error" in res:
+        p(f"[red]{res['error']}[/red]")
+        return
+    p("\n[bold]ROBINHOOD ACCOUNTS[/bold]")
+    for a in res["accounts"]:
+        nick = f" [cyan]{a['nickname']}[/cyan]" if a["nickname"] else " [dim](unnamed)[/dim]"
+        oc = a["option_order_count"]
+        oc_txt = f"{oc} option orders" if oc >= 0 else "n/a"
+        marks = []
+        if a["is_active"]:
+            marks.append("[green]● active[/green]")
+        if a["is_graded"]:
+            marks.append("[yellow]graded[/yellow]")
+        mark_txt = f"  {' '.join(marks)}" if marks else ""
+        p(f"  #…{a['masked']}  {a['acct_type']}{nick}  [dim]{oc_txt}[/dim]{mark_txt}")
 
 
 @cli.command("sync-all")
 def sync_all():
-    """Import ALL Robinhood options history into the journal."""
-    p("[dim]Fetching full order history from Robinhood...[/dim]")
-    result = ingest.ingest_all_history()
-
-    if "error" in result:
-        p(f"[red]{result['error']}[/red]")
-        return
-
-    p(f"[green]Done. {result['sessions']} sessions, {result['trades']} trades imported.[/green]")
-    if result.get("errors"):
-        p(f"[yellow]{len(result['errors'])} date(s) had errors:[/yellow]")
-        for e in result["errors"]:
-            p(f"  [dim]{e}[/dim]")
+    """Alias for `sync` — full verified import of a chosen account."""
+    ctx = click.get_current_context()
+    ctx.invoke(sync)
 
 
 @cli.command()
 def stats():
     """Overall performance and compliance stats."""
+    p(account_header())
     for period, days in [("30-day", 30), ("7-day", 7), ("All time", 365*5)]:
         s = db.get_compliance_stats(days=days)
         if not s.get("total_sessions"):

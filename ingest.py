@@ -152,6 +152,7 @@ def _build_trade_map(orders, cutoff_date: str = None) -> Dict:
                             trade_map[order_date].append({
                                 "symbol": symbol,
                                 "side": option_type,
+                                "qty": matched,
                                 "pnl": pnl,
                                 "entry_time": "",
                                 "exit_time": exit_time,
@@ -171,6 +172,7 @@ def _build_trade_map(orders, cutoff_date: str = None) -> Dict:
                             trade_map[order_date].append({
                                 "symbol": symbol,
                                 "side": option_type,
+                                "qty": matched,
                                 "pnl": pnl,
                                 "entry_time": "",
                                 "exit_time": exit_time,
@@ -194,6 +196,7 @@ def _build_trade_map(orders, cutoff_date: str = None) -> Dict:
             trade_map[leg["open_date"]].append({
                 "symbol": leg["symbol"],
                 "side": leg["option_type"],
+                "qty": leg["qty"],
                 "pnl": pnl,
                 "entry_time": "",
                 "exit_time": "",
@@ -203,68 +206,140 @@ def _build_trade_map(orders, cutoff_date: str = None) -> Dict:
     return dict(trade_map)
 
 
-def sync_from_robinhood(target_date: str = None) -> Dict:
-    """
-    Pull options trades from Robinhood for a specific date.
-    Fetches ALL order history and matches opens→closes globally so
-    cross-day positions are P&L-correct.
-    """
-    target_date = target_date or date.today().isoformat()
+def _friendly_account_type(acct: Dict) -> str:
+    """Best-effort human label from a Robinhood account profile dict."""
+    bat = (acct.get("brokerage_account_type") or "").lower()
+    typ = (acct.get("type") or "").lower()
+    if "roth" in bat or "roth" in typ:
+        return "Roth IRA"
+    if "ira" in bat or "ira" in typ or "retirement" in bat:
+        return "IRA"
+    if "cash" in typ:
+        return "Individual (cash)"
+    if "margin" in typ:
+        return "Individual (margin)"
+    return typ or bat or "Individual"
 
+
+def list_accounts() -> Dict:
+    """
+    List every Robinhood account under the login, with its option-order count so
+    the user can tell them apart. Returns {"accounts": [...]} or an error dict.
+
+    Each account: {account_number, masked, acct_type, option_order_count,
+                   nickname, is_active, is_graded}.
+    """
     rh, err = _rh_login()
     if err:
         return err
 
     try:
-        orders = rh.get_all_option_orders()
+        profiles = rh.load_account_profile(dataType="results")
     except Exception as e:
-        return {"error": f"Failed to fetch orders: {e}"}
+        rh.logout()
+        return {"error": f"Failed to load accounts: {e}"}
 
-    trade_map = _build_trade_map(orders, cutoff_date=target_date)
+    if not isinstance(profiles, list):
+        profiles = [profiles] if profiles else []
+    if not profiles:
+        rh.logout()
+        return {"error": "No Robinhood accounts returned."}
+
+    nicknames = db.get_account_nicknames()
+    active = db.get_active_account()
+    graded = db.get_graded_account()
+
+    accounts = []
+    for acct in profiles:
+        number = acct.get("account_number") or ""
+        if not number:
+            continue
+        try:
+            orders = rh.get_all_option_orders(account_number=number)
+            oc = len([o for o in orders if o.get("state") == "filled"])
+        except Exception:
+            oc = -1  # unknown
+        accounts.append({
+            "account_number": number,
+            "masked": number[-4:] if len(number) >= 4 else number,
+            "acct_type": _friendly_account_type(acct),
+            "option_order_count": oc,
+            "nickname": nicknames.get(number),
+            "is_active": number == active,
+            "is_graded": number == graded,
+        })
+
     rh.logout()
-
-    trades = trade_map.get(target_date, [])
-    session_pnl = round(sum(t["pnl"] for t in trades), 2)
-
-    return {
-        "date": target_date,
-        "trades": trades,
-        "total_pnl": session_pnl,
-        "trade_count": len(trades),
-        "source": "robinhood",
-    }
+    return {"accounts": accounts}
 
 
-def sync_all_history() -> Dict:
+def resolve_account(selector: str) -> Optional[str]:
     """
-    Fetch ALL options order history from Robinhood and return the full
-    trade map: {date: [trade_dicts]}.
+    Resolve a user-supplied account selector to a full account_number.
+    Matches (case-insensitive) against a stored nickname, or against the tail
+    of an account number (e.g. '7844' or '...7844'). Returns None if no match.
+    """
+    if not selector:
+        return None
+    sel = selector.strip().lower()
+    # drop any leading decoration like '#', '.', '…' so '#…7844' → '7844'
+    while sel and not sel[0].isalnum():
+        sel = sel[1:]
+    nicknames = db.get_account_nicknames()
+    # nickname match
+    for number, nick in nicknames.items():
+        if nick and nick.lower() == sel:
+            return number
+        if number.lower() == sel or number.endswith(sel):
+            return number
+    return None
+
+
+def sync_account_history(account_number: str) -> Dict:
+    """
+    READ-ONLY: fetch one account's full option history and build its trade map.
+    No DB writes — this backs the dry-run preview.
+
+    Returns {account_number, trade_map, dates, flat, total_pnl, trade_count,
+             day_count} or an error dict.
     """
     rh, err = _rh_login()
     if err:
         return err
 
     try:
-        orders = rh.get_all_option_orders()
+        orders = rh.get_all_option_orders(account_number=account_number)
     except Exception as e:
+        rh.logout()
         return {"error": f"Failed to fetch orders: {e}"}
 
     trade_map = _build_trade_map(orders, cutoff_date=date.today().isoformat())
     rh.logout()
 
-    return {"trade_map": trade_map, "dates": sorted(trade_map.keys())}
+    dates = sorted(trade_map.keys())
+    flat = []
+    for day in dates:
+        for t in trade_map[day]:
+            flat.append({**t, "date": day})
+    total_pnl = round(sum(t["pnl"] for t in flat), 2)
+
+    return {
+        "account_number": account_number,
+        "trade_map": trade_map,
+        "dates": dates,
+        "flat": flat,
+        "total_pnl": total_pnl,
+        "trade_count": len(flat),
+        "day_count": len(dates),
+    }
 
 
-def ingest_all_history() -> Dict:
+def write_trade_map(trade_map: Dict, graded: bool = False) -> Dict:
     """
-    Pull ALL Robinhood history and sync every date into the journal DB.
-    Returns summary: {sessions, trades, errors}.
+    Write a pre-fetched trade_map into the journal DB, one session per date.
+    Assumes any prior data has already been wiped by the caller (account switch).
+    Returns {sessions, trades, errors}.
     """
-    result = sync_all_history()
-    if "error" in result:
-        return result
-
-    trade_map = result["trade_map"]
     session_count = 0
     trade_count = 0
     errors = []
@@ -274,7 +349,7 @@ def ingest_all_history() -> Dict:
         if not trades:
             continue
 
-        # wipe any previously synced trades for this date
+        # replace any existing trades for this date (idempotent re-sync)
         existing = db.get_session(day)
         if existing:
             db.delete_synced_trades(existing["id"])
@@ -284,6 +359,7 @@ def ingest_all_history() -> Dict:
                 day=day,
                 trades=trades,
                 notes="synced from robinhood",
+                grade=graded,
             )
             if "error" not in res:
                 session_count += 1
@@ -291,11 +367,7 @@ def ingest_all_history() -> Dict:
         except Exception as e:
             errors.append(f"{day}: {e}")
 
-    return {
-        "sessions": session_count,
-        "trades": trade_count,
-        "errors": errors,
-    }
+    return {"sessions": session_count, "trades": trade_count, "errors": errors}
 
 
 def ingest_manual_session(
@@ -303,12 +375,17 @@ def ingest_manual_session(
     trades: List[Dict],
     notes: str = "",
     weekly_pnl_before: float = 0.0,
+    grade: bool = True,
 ) -> Dict:
     """
     Ingest a manually entered session.
 
     trades: list of {"symbol": "SPX", "side": "call", "pnl": 35.0,
                      "entry_time": "09:45", "exit_time": "10:12"}
+
+    grade: when False (non-options account — long-term / Roth), the session is
+    stored as a pure P&L record: no compliance flags set, no violations, no
+    pattern-relevant grading. The 0DTE rules only apply to the options account.
     """
     if not trades:
         return {"error": "No trades provided."}
@@ -323,29 +400,38 @@ def ingest_manual_session(
     total_pnl = round(cumulative, 2)
     trade_count = len(trades)
 
-    # compliance check
-    from datetime import datetime as _dt
-    dt = _dt.strptime(day, "%Y-%m-%d")
-    week_start = (dt - __import__("datetime").timedelta(days=dt.weekday())).strftime("%Y-%m-%d")
-    monthly = db.get_monthly_pnl(dt.strftime("%Y-%m"))
+    if grade:
+        # compliance check
+        from datetime import datetime as _dt
+        dt = _dt.strptime(day, "%Y-%m-%d")
+        monthly = db.get_monthly_pnl(dt.strftime("%Y-%m"))
 
-    result = check_session(
-        total_pnl=total_pnl,
-        trade_count=trade_count,
-        running_pnl_sequence=running,
-        weekly_pnl_before=weekly_pnl_before,
-        monthly_pnl_before=monthly,
-    )
+        result = check_session(
+            total_pnl=total_pnl,
+            trade_count=trade_count,
+            running_pnl_sequence=running,
+            weekly_pnl_before=weekly_pnl_before,
+            monthly_pnl_before=monthly,
+        )
+        target_hit = result.target_hit
+        stopped_correctly = result.stopped_correctly
+        hard_stop_triggered = result.hard_stop_triggered
+        hard_stop_honored = result.hard_stop_honored
+        violations = result.violations
+    else:
+        result = None
+        target_hit = stopped_correctly = hard_stop_triggered = hard_stop_honored = False
+        violations = []
 
     # save session
     session_id = db.upsert_session(
         day=day,
         total_pnl=total_pnl,
         trade_count=trade_count,
-        target_hit=result.target_hit,
-        stopped_correctly=result.stopped_correctly,
-        hard_stop_triggered=result.hard_stop_triggered,
-        hard_stop_honored=result.hard_stop_honored,
+        target_hit=target_hit,
+        stopped_correctly=stopped_correctly,
+        hard_stop_triggered=hard_stop_triggered,
+        hard_stop_honored=hard_stop_honored,
         notes=notes,
     )
 
@@ -362,8 +448,8 @@ def ingest_manual_session(
             notes=t.get("notes", ""),
         )
 
-    # save violations
-    for v in result.violations:
+    # save violations (graded accounts only)
+    for v in violations:
         db.add_violation(
             session_id=session_id,
             day=day,
@@ -378,19 +464,28 @@ def ingest_manual_session(
         "total_pnl": total_pnl,
         "trade_count": trade_count,
         "compliance": result,
-        "violations": result.violations,
+        "violations": violations,
+        "graded": grade,
     }
 
 
-def ingest_robinhood_session(target_date: str = None) -> Dict:
-    """Full sync: pull from RH, run compliance, save to DB."""
+def ingest_robinhood_session(target_date: str = None, account_number: str = None) -> Dict:
+    """
+    Single-day sync of the given account (defaults to the active account):
+    pull from RH, run compliance if graded, save to DB.
+    """
     target_date = target_date or date.today().isoformat()
 
-    data = sync_from_robinhood(target_date)
+    account_number = account_number or db.get_active_account()
+    if not account_number:
+        return {"error": "No active account. Run `j sync` first to choose one."}
+
+    data = sync_account_history(account_number)
     if "error" in data:
         return data
 
-    if not data["trades"]:
+    trades = data["trade_map"].get(target_date, [])
+    if not trades:
         return {"message": f"No filled options trades found for {target_date}."}
 
     # Clear any previously synced trades for this date to avoid duplicates
@@ -398,8 +493,10 @@ def ingest_robinhood_session(target_date: str = None) -> Dict:
     if existing:
         db.delete_synced_trades(existing["id"])
 
+    graded = account_number == db.get_graded_account()
     return ingest_manual_session(
         day=target_date,
-        trades=data["trades"],
+        trades=trades,
         notes="synced from robinhood",
+        grade=graded,
     )
