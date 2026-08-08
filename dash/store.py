@@ -61,13 +61,13 @@ def _resync_session(day, account):
 
 def _session_id(day, account):
     with db.connect(account) as conn:
-        row = conn.execute("SELECT id FROM sessions WHERE date=?", (day,)).fetchone()
-        if row:
-            return row["id"]
-        cur = conn.execute(
-            "INSERT INTO sessions (date, total_pnl, trade_count) VALUES (?,0,0)", (day,)
+        conn.execute(
+            "INSERT OR IGNORE INTO sessions (date, total_pnl, trade_count) "
+            "VALUES (?, 0, 0)", (day,)
         )
-        return cur.lastrowid
+        return conn.execute(
+            "SELECT id FROM sessions WHERE date=?", (day,)
+        ).fetchone()["id"]
 
 
 def day_trades(day, account=None):
@@ -160,10 +160,13 @@ def override_history(days=30, account=None):
     """How often the lock was overridden lately, and how those days ended."""
     with db.connect(account) as conn:
         row = conn.execute("""
-            SELECT COUNT(DISTINCT l.date) AS c,
-                   COALESCE(AVG(s.total_pnl), 0) AS avg_pnl
-            FROM lockouts l
-            LEFT JOIN sessions s ON s.date = l.date
-            WHERE l.overridden = 1 AND l.date >= date('now', ?)
+            SELECT COUNT(*) AS c, COALESCE(AVG(pnl), 0) AS avg_pnl
+            FROM (
+                SELECT l.date AS d, COALESCE(s.total_pnl, 0) AS pnl
+                FROM lockouts l
+                LEFT JOIN sessions s ON s.date = l.date
+                WHERE l.overridden = 1 AND l.date >= date('now', ?)
+                GROUP BY l.date
+            )
         """, (f"-{int(days)} days",)).fetchone()
     return {"count": row["c"], "avg_session_pnl": round(row["avg_pnl"], 2)}

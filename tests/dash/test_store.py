@@ -131,3 +131,27 @@ def test_override_history_counts_and_averages(acct):
 def test_override_history_empty_is_safe(acct):
     hist = store.override_history(days=30, account=acct)
     assert hist == {"count": 0, "avg_session_pnl": 0.0}
+
+
+def test_override_history_weights_each_day_once(acct):
+    """A day overridden three times must not count three times in the average."""
+    store.add_manual_trade("2026-08-10", "SPY", "call", -100.0, account=acct)
+    store.record_override("2026-08-10", "once", -100.0, account=acct)
+    store.add_manual_trade("2026-08-11", "SPY", "call", -300.0, account=acct)
+    for reason in ("first", "second", "third"):
+        store.record_override("2026-08-11", reason, -300.0, account=acct)
+    hist = store.override_history(days=3650, account=acct)
+    assert hist["count"] == 2
+    assert hist["avg_session_pnl"] == -200.0
+
+
+# ── session-row creation race ─────────────────────────────────────────────
+
+def test_session_row_is_created_once_under_repeated_calls(acct):
+    """First-trade-of-the-day double submit must not raise or duplicate."""
+    first = store._session_id(DAY, acct)
+    second = store._session_id(DAY, acct)
+    assert first == second
+    with db.connect(acct) as conn:
+        n = conn.execute("SELECT COUNT(*) AS c FROM sessions WHERE date=?", (DAY,)).fetchone()["c"]
+    assert n == 1
