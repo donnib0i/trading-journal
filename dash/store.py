@@ -1,0 +1,169 @@
+"""Database side of the live session: read, write, validate, record overrides.
+
+session.py holds the rules; this module holds the rows. Keeping them apart is
+what lets the rules be tested without a database.
+"""
+import math
+import re
+
+from .. import db
+from . import session, settings
+
+SYMBOL_RE = re.compile(r"^[A-Z][A-Z.]{0,7}$")
+SIDES = ("call", "put")
+PNL_LIMIT = 1_000_000.0
+
+SYNCED_ERROR = "this came from Robinhood — re-sync to correct it"
+
+
+class SyncedTradeError(Exception):
+    """A write was attempted against a broker-verified trade."""
+
+
+def is_synced(notes) -> bool:
+    n = notes or ""
+    return n.startswith("order:") or n == "synced from robinhood"
+
+
+def validate_trade(symbol, side, pnl):
+    """Reject rather than coerce. Returns the cleaned triple."""
+    sym = (symbol or "").upper()
+    if not SYMBOL_RE.match(sym):
+        raise ValueError("symbol must be 1-8 letters, A-Z or '.'")
+    sd = (side or "").lower()
+    if sd not in SIDES:
+        raise ValueError("side must be 'call' or 'put'")
+    try:
+        p = float(pnl)
+    except (TypeError, ValueError):
+        raise ValueError("P&L must be a number")
+    if not math.isfinite(p) or abs(p) > PNL_LIMIT:
+        raise ValueError("P&L must be a finite number under 1,000,000")
+    return sym, sd, round(p, 2)
+
+
+def _resync_session(day, account):
+    """Recompute the session row from its trades. The trades table is truth."""
+    with db.connect(account) as conn:
+        row = conn.execute("SELECT id FROM sessions WHERE date=?", (day,)).fetchone()
+        if row is None:
+            return
+        agg = conn.execute(
+            "SELECT COALESCE(SUM(pnl),0) AS total, COUNT(*) AS n "
+            "FROM trades WHERE session_id=?", (row["id"],)
+        ).fetchone()
+        conn.execute(
+            "UPDATE sessions SET total_pnl=?, trade_count=?, "
+            "updated_at=datetime('now') WHERE id=?",
+            (round(agg["total"], 2), agg["n"], row["id"]),
+        )
+
+
+def _session_id(day, account):
+    with db.connect(account) as conn:
+        row = conn.execute("SELECT id FROM sessions WHERE date=?", (day,)).fetchone()
+        if row:
+            return row["id"]
+        cur = conn.execute(
+            "INSERT INTO sessions (date, total_pnl, trade_count) VALUES (?,0,0)", (day,)
+        )
+        return cur.lastrowid
+
+
+def day_trades(day, account=None):
+    with db.connect(account) as conn:
+        rows = conn.execute("""
+            SELECT t.id, t.symbol, t.side, t.pnl, t.notes
+            FROM trades t JOIN sessions s ON t.session_id = s.id
+            WHERE s.date = ?
+            ORDER BY t.trade_num, t.id
+        """, (day,)).fetchall()
+    return [{"id": r["id"], "symbol": r["symbol"], "side": r["side"],
+             "pnl": r["pnl"], "notes": r["notes"] or "",
+             "synced": is_synced(r["notes"])} for r in rows]
+
+
+def add_manual_trade(day, symbol, side, pnl, account=None):
+    sym, sd, p = validate_trade(symbol, side, pnl)
+    sid = _session_id(day, account)
+    with db.connect(account) as conn:
+        n = conn.execute(
+            "SELECT COUNT(*) AS c FROM trades WHERE session_id=?", (sid,)
+        ).fetchone()["c"]
+        cur = conn.execute(
+            "INSERT INTO trades (session_id, symbol, side, pnl, trade_num, notes) "
+            "VALUES (?,?,?,?,?,'')", (sid, sym, sd, p, n + 1),
+        )
+        tid = cur.lastrowid
+    _resync_session(day, account)
+    return tid
+
+
+def _guard_manual(trade_id, account):
+    with db.connect(account) as conn:
+        row = conn.execute(
+            "SELECT t.notes, s.date FROM trades t "
+            "JOIN sessions s ON t.session_id = s.id WHERE t.id=?", (trade_id,)
+        ).fetchone()
+    if row is None:
+        raise ValueError("no such trade")
+    if is_synced(row["notes"]):
+        raise SyncedTradeError(SYNCED_ERROR)
+    return row["date"]
+
+
+def edit_trade(trade_id, symbol, side, pnl, account=None):
+    day = _guard_manual(trade_id, account)
+    sym, sd, p = validate_trade(symbol, side, pnl)
+    with db.connect(account) as conn:
+        conn.execute("UPDATE trades SET symbol=?, side=?, pnl=? WHERE id=?",
+                     (sym, sd, p, trade_id))
+    _resync_session(day, account)
+
+
+def delete_trade(trade_id, account=None):
+    day = _guard_manual(trade_id, account)
+    with db.connect(account) as conn:
+        conn.execute("DELETE FROM trades WHERE id=?", (trade_id,))
+    _resync_session(day, account)
+
+
+def live_state(day, account=None):
+    return session.compute(
+        day_trades(day, account),
+        settings.all_values(account),
+        active_override(day, account),
+    )
+
+
+def record_override(day, reason, pnl_at_override, account=None):
+    with db.connect(account) as conn:
+        conn.execute(
+            "INSERT INTO lockouts (date, rule, overridden, override_reason, "
+            "override_at, pnl_at_override) "
+            "VALUES (?, 'DAILY_STOP_HARD', 1, ?, datetime('now'), ?)",
+            (day, (reason or "").strip()[:500], float(pnl_at_override)),
+        )
+
+
+def active_override(day, account=None):
+    with db.connect(account) as conn:
+        row = conn.execute(
+            "SELECT pnl_at_override FROM lockouts "
+            "WHERE date=? AND overridden=1 AND pnl_at_override IS NOT NULL "
+            "ORDER BY id DESC LIMIT 1", (day,)
+        ).fetchone()
+    return {"pnl_at_override": row["pnl_at_override"]} if row else None
+
+
+def override_history(days=30, account=None):
+    """How often the lock was overridden lately, and how those days ended."""
+    with db.connect(account) as conn:
+        row = conn.execute("""
+            SELECT COUNT(DISTINCT l.date) AS c,
+                   COALESCE(AVG(s.total_pnl), 0) AS avg_pnl
+            FROM lockouts l
+            LEFT JOIN sessions s ON s.date = l.date
+            WHERE l.overridden = 1 AND l.date >= date('now', ?)
+        """, (f"-{int(days)} days",)).fetchone()
+    return {"count": row["c"], "avg_session_pnl": round(row["avg_pnl"], 2)}

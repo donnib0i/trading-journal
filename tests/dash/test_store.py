@@ -1,0 +1,133 @@
+import pytest
+
+from journal import db
+from journal.dash import store
+
+
+@pytest.fixture
+def acct(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "_db_dir", lambda: tmp_path)
+    monkeypatch.setattr(db, "_registry_path", lambda: tmp_path / "accounts.json")
+    db.register_account("999999999", "test")
+    db.activate("999999999")   # scopes the process-global DB_PATH too
+    return "999999999"
+
+
+DAY = "2026-08-10"
+
+
+# ── validation ────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("symbol", ["", "TOOLONGSYM", "spx;", "'; DROP TABLE", "AB CD"])
+def test_bad_symbol_rejected(symbol):
+    with pytest.raises(ValueError):
+        store.validate_trade(symbol, "call", 10.0)
+
+
+@pytest.mark.parametrize("side", ["", "long", "CALLS", "put "])
+def test_bad_side_rejected(side):
+    with pytest.raises(ValueError):
+        store.validate_trade("SPY", side, 10.0)
+
+
+@pytest.mark.parametrize("pnl", [float("nan"), float("inf"), 1e30, -1e30, "abc", None])
+def test_bad_pnl_rejected(pnl):
+    with pytest.raises(ValueError):
+        store.validate_trade("SPY", "call", pnl)
+
+
+def test_symbol_is_upcased_and_side_lowercased():
+    assert store.validate_trade("spy", "CALL", -12.5) == ("SPY", "call", -12.5)
+
+
+# ── synced trades are read-only ───────────────────────────────────────────
+
+@pytest.mark.parametrize("notes,expected", [
+    ("order:6a75dde1", True),
+    ("synced from robinhood", True),
+    ("order:6a75dde1 expired worthless", True),
+    ("", False),
+    ("manual", False),
+])
+def test_is_synced(notes, expected):
+    assert store.is_synced(notes) is expected
+
+
+def test_editing_a_synced_trade_raises(acct):
+    sid = db.upsert_session(DAY, 0, 0)
+    tid = db.add_trade(sid, "SPY", "call", -27.0, notes="order:6a74a991")
+    with pytest.raises(store.SyncedTradeError):
+        store.edit_trade(tid, "SPY", "call", -20.0, account=acct)
+    with pytest.raises(store.SyncedTradeError):
+        store.delete_trade(tid, account=acct)
+
+
+def test_editing_a_manual_trade_works(acct):
+    tid = store.add_manual_trade(DAY, "QQQ", "put", 23.0, account=acct)
+    store.edit_trade(tid, "QQQ", "put", 69.0, account=acct)
+    trades = store.day_trades(DAY, account=acct)
+    assert trades[0]["pnl"] == 69.0
+    assert trades[0]["synced"] is False
+
+
+# ── session bookkeeping ───────────────────────────────────────────────────
+
+def test_adding_a_trade_updates_the_session_row(acct):
+    store.add_manual_trade(DAY, "TSLA", "call", 14.0, account=acct)
+    store.add_manual_trade(DAY, "TSLA", "call", 39.0, account=acct)
+    with db.connect(acct) as conn:
+        row = conn.execute("SELECT * FROM sessions WHERE date=?", (DAY,)).fetchone()
+    assert row["total_pnl"] == 53.0
+    assert row["trade_count"] == 2
+
+
+def test_deleting_a_trade_updates_the_session_row(acct):
+    a = store.add_manual_trade(DAY, "TSLA", "call", 14.0, account=acct)
+    store.add_manual_trade(DAY, "TSLA", "call", 39.0, account=acct)
+    store.delete_trade(a, account=acct)
+    with db.connect(acct) as conn:
+        row = conn.execute("SELECT * FROM sessions WHERE date=?", (DAY,)).fetchone()
+    assert row["total_pnl"] == 39.0
+    assert row["trade_count"] == 1
+
+
+def test_live_state_reflects_stored_trades(acct):
+    store.add_manual_trade(DAY, "SPY", "call", -100.0, account=acct)
+    store.add_manual_trade(DAY, "SPY", "call", -100.0, account=acct)
+    s = store.live_state(DAY, account=acct)
+    assert s.total_pnl == -200.0
+    assert s.locked is True
+
+
+def test_live_state_survives_a_rebuild(acct):
+    """The refresh path: state comes from rows, never browser memory."""
+    store.add_manual_trade(DAY, "SPY", "call", -100.0, account=acct)
+    store.add_manual_trade(DAY, "SPY", "call", -100.0, account=acct)
+    first = store.live_state(DAY, account=acct)
+    second = store.live_state(DAY, account=acct)
+    assert first == second and second.locked is True
+
+
+# ── overrides ─────────────────────────────────────────────────────────────
+
+def test_override_unlocks_and_is_recorded(acct):
+    store.add_manual_trade(DAY, "SPY", "call", -200.0, account=acct)
+    assert store.live_state(DAY, account=acct).locked is True
+    store.record_override(DAY, "news spike, taking one more", -200.0, account=acct)
+    assert store.live_state(DAY, account=acct).locked is False
+    ov = store.active_override(DAY, account=acct)
+    assert ov["pnl_at_override"] == -200.0
+
+
+def test_override_history_counts_and_averages(acct):
+    for day, pnl in (("2026-08-10", -300.0), ("2026-08-11", -100.0)):
+        store.add_manual_trade(day, "SPY", "call", pnl, account=acct)
+        store.record_override(day, "reason", pnl, account=acct)
+    hist = store.override_history(days=3650, account=acct)
+    assert hist["count"] == 2
+    assert hist["avg_session_pnl"] == -200.0
+
+
+def test_override_history_empty_is_safe(acct):
+    hist = store.override_history(days=30, account=acct)
+    assert hist == {"count": 0, "avg_session_pnl": 0.0}
