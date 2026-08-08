@@ -1303,13 +1303,7 @@ def live(account=None, day=None):
 
 def review(account=None, day=None):
     day = _today(day)
-    path = db.db_path_for(account) if account else db.DB_PATH
-    prev = db.DB_PATH
-    try:
-        db.DB_PATH = path          # quant reads the global; scope it narrowly
-        report = quant.full_report()
-    finally:
-        db.DB_PATH = prev
+    report = quant.full_report(account)
     return {
         "account": header(account)["account"],
         "day": day,
@@ -1319,12 +1313,40 @@ def review(account=None, day=None):
     }
 ```
 
-> **Note on `review()`:** `quant` reads the process-global `DB_PATH`. Rather than
-> rewrite `quant.py` in this task, `review()` swaps the global for the duration
-> of the call and restores it in a `finally`. This is safe because the server is
-> single-threaded (Task 6 uses `HTTPServer`, not `ThreadingHTTPServer`). If the
-> server ever becomes threaded, `quant.load_decisions()` must take an account
-> argument first.
+**Also in this task: make `quant.py` account-aware.** It currently reads the
+process-global `DB_PATH` through `db.get_conn()`, which would force `views.review()`
+to swap that global — undoing the guarantee Task 1 exists to establish. Change
+`quant.load_decisions()` and `quant.full_report()` to take an optional `account`:
+
+```python
+def load_decisions(account=None):
+    with db.connect(account) as conn:
+        ...                       # body otherwise unchanged
+
+
+def full_report(account=None):
+    dec = load_decisions(account)
+    ...                           # body otherwise unchanged
+```
+
+Both default to `None`, which means the active account — so `cli.quant` and the
+report builders in `reports/` keep working untouched. Add this test to
+`journal/tests/dash/test_views.py`:
+
+```python
+def test_quant_is_account_scoped_without_touching_the_global(acct):
+    """review() must not mutate db.DB_PATH — Task 1's whole point."""
+    from journal import quant
+    before = db.DB_PATH
+    report = quant.full_report(acct)
+    assert db.DB_PATH == before
+    assert report["baseline"]["n"] == 2
+
+
+def test_review_uses_the_named_account(acct):
+    v = views.review(account=acct, day="2026-08-10")
+    assert v["report"]["baseline"]["n"] == 2
+```
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
