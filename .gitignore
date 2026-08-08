@@ -6,3 +6,12 @@ __pycache__/
 .tokens/
 *.pickle
 .env
+
+# Local account registry — contains real Robinhood account numbers
+accounts.json
+
+# Generated report artifacts and scratch
+report-full.png
+debug_rh_login.py
+.playwright-mcp/
+.superpowers/

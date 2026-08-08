@@ -9,6 +9,132 @@ from typing import Optional
 
 DB_PATH = Path(__file__).parent / "journal.db"
 
+# ── multi-account registry ────────────────────────────────────────────────────
+# Each Robinhood account gets its OWN database file. The journal's stats, tilt
+# and pattern detectors all assume one trader, one strategy, one book — pooling
+# a $650 0DTE account with a $24k long-term account would make every number
+# meaningless. Separate files also mean syncing one account can never destroy
+# another, which the old single-DB + wipe-on-switch design could and did.
+
+def _db_dir() -> Path:
+    """All account DBs and the registry live beside the active DB file."""
+    return DB_PATH.parent
+
+
+def _registry_path() -> Path:
+    return _db_dir() / "accounts.json"
+
+
+def _legacy_db() -> Path:
+    return _db_dir() / "journal.db"
+
+
+def load_registry() -> dict:
+    """
+    {account_number: {"nickname": str, "db": filename, "graded": bool}}
+
+    Seeded on first read from the legacy single-account DB so an existing
+    journal keeps working and keeps its file.
+    """
+    registry = _registry_path()
+    if registry.exists():
+        try:
+            return json.loads(registry.read_text())
+        except (ValueError, OSError):
+            pass
+
+    reg = {}
+    legacy = _legacy_db()
+    if legacy.exists():
+        try:
+            conn = sqlite3.connect(legacy, timeout=10)
+            conn.row_factory = sqlite3.Row
+            rows = dict(
+                (r["key"], r["value"])
+                for r in conn.execute("select key, value from meta")
+            )
+            conn.close()
+            nicknames = json.loads(rows.get("account_nicknames") or "{}")
+            graded = rows.get("graded_account") or ""
+            for number, nick in nicknames.items():
+                reg[number] = {
+                    "nickname": nick,
+                    "db": legacy.name,   # keep existing data where it is
+                    "graded": number == graded,
+                }
+        except (sqlite3.Error, ValueError, OSError):
+            reg = {}
+    if reg:
+        save_registry(reg)
+    return reg
+
+
+def save_registry(reg: dict) -> None:
+    _registry_path().write_text(json.dumps(reg, indent=2, sort_keys=True))
+
+
+def _slug(nickname: str) -> str:
+    keep = "".join(c if c.isalnum() else "-" for c in (nickname or "").lower())
+    return "-".join(filter(None, keep.split("-"))) or "account"
+
+
+def register_account(number: str, nickname: str, graded: bool = False) -> dict:
+    """Add or update an account in the registry. Never moves an existing db file."""
+    reg = load_registry()
+    entry = reg.get(number, {})
+    entry["nickname"] = nickname
+    entry.setdefault("db", f"journal-{_slug(nickname)}.db")
+    entry["graded"] = graded
+    reg[number] = entry
+    save_registry(reg)
+    return entry
+
+
+def resolve_registered(selector: str) -> Optional[str]:
+    """Account number from a nickname or a number tail. None if no match."""
+    if not selector:
+        return None
+    sel = str(selector).strip().lower().lstrip("#.…")
+    for number, entry in load_registry().items():
+        if (entry.get("nickname") or "").lower() == sel:
+            return number
+        if number.lower() == sel or number.endswith(sel):
+            return number
+    return None
+
+
+def set_account_login(number: str, profile: Optional[str]) -> None:
+    """Record which Robinhood login reaches this account (None = primary)."""
+    reg = load_registry()
+    entry = reg.setdefault(number, {"nickname": number[-4:],
+                                    "db": f"journal-{number[-4:]}.db",
+                                    "graded": False})
+    entry["login"] = profile or ""
+    save_registry(reg)
+
+
+def get_account_login(number: str) -> Optional[str]:
+    return (load_registry().get(number, {}).get("login") or "") or None
+
+
+def activate(account_number: str) -> Path:
+    """
+    Point every subsequent query at this account's own database.
+    Creates and initialises the file on first use.
+    """
+    global DB_PATH
+    reg = load_registry()
+    entry = reg.get(account_number)
+    if entry is None:
+        entry = register_account(account_number, account_number[-4:])
+    DB_PATH = _db_dir() / entry["db"]
+    init_db()
+    return DB_PATH
+
+
+def active_db_name() -> str:
+    return DB_PATH.name
+
 
 @contextmanager
 def get_conn():
@@ -78,10 +204,10 @@ def init_db() -> None:
             updated_at  TEXT DEFAULT (datetime('now'))
         );
 
-        -- Key-value store. Holds which Robinhood account the journal currently
-        -- represents (active_account), per-account nicknames, and which account
-        -- gets 0DTE compliance grading (graded_account). The journal holds ONE
-        -- account's data at a time; switching accounts wipes and rebuilds.
+        -- Key-value store, scoped to THIS account's database file. Holds the
+        -- account number this file represents, its nickname, grading flag and
+        -- broker-reconciliation state. Cross-account routing lives in
+        -- accounts.json — see the registry helpers at the top of this module.
         CREATE TABLE IF NOT EXISTS meta (
             key   TEXT PRIMARY KEY,
             value TEXT NOT NULL DEFAULT ''

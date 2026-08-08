@@ -43,6 +43,7 @@ from .rules import (
 )
 from .patterns import run_pattern_scan, get_preflight_warnings
 from . import ingest
+from . import rh_auth
 
 console = Console() if HAS_RICH else None
 
@@ -121,6 +122,40 @@ def _print_preview_table(data: dict, acct_label: str, graded: bool) -> None:
     p(f"\n[bold]TOTAL: {pnl_color(data['total_pnl'])}[/bold]   "
       f"({data['trade_count']} trades, {data['day_count']} days)")
 
+    _print_sync_report(data)
+
+
+def _print_sync_report(data) -> None:
+    """
+    Show exactly what the matcher could and couldn't account for. A total that
+    silently omits unpairable legs is how the journal drifted thousands of
+    dollars from the brokerage — so never print one without this beside it.
+    """
+    report = data.get("report")
+    if report is None:
+        return
+
+    p("\n[bold]RECONCILIATION[/bold]")
+    for line in report.summary_lines():
+        if line.startswith(("UNRESOLVED", "SKIPPED")):
+            p(f"  [yellow]{line}[/yellow]")
+        elif line.startswith("⚠"):
+            p(f"  [red]{line}[/red]")
+        else:
+            p(f"  [dim]{line}[/dim]")
+
+    if report.clean:
+        p("  [green]✓ every leg accounted for — compare this total to your "
+          "Robinhood app[/green]")
+        return
+
+    dates = data.get("incomplete_dates") or []
+    if dates:
+        shown = ", ".join(dates[:6]) + (f" +{len(dates) - 6} more" if len(dates) > 6 else "")
+        p(f"  [yellow]incomplete dates: {shown}[/yellow]")
+    p("  [dim]Unresolved legs are stored with $0 P&L rather than a guess. "
+      "The true total is this figure plus whatever those legs actually did.[/dim]")
+
 
 def _pick_account():
     """Interactive account picker. Returns account_number or None."""
@@ -167,9 +202,30 @@ def _pick_account():
 # ── CLI ───────────────────────────────────────────────────────────────────────
 
 @click.group()
-def cli():
+@click.option("--account", "-A", "account_sel", default=None, metavar="NAME",
+              help="Which account to operate on (nickname or number tail). "
+                   "Defaults to the last one you used.")
+def cli(account_sel):
     """D's trading journal and discipline engine."""
-    pass
+    if account_sel:
+        number = db.resolve_registered(account_sel)
+        if not number:
+            known = ", ".join(
+                e.get("nickname") or n for n, e in db.load_registry().items()
+            ) or "none registered"
+            raise click.ClickException(
+                f"Unknown account {account_sel!r}. Known: {known}"
+            )
+        db.activate(number)
+        db.set_meta("last_account", number)
+        return
+
+    # No flag: reopen whatever was used last, so `j stats` is stable between runs.
+    reg = db.load_registry()
+    if len(reg) > 1:
+        last = db.get_meta("last_account", "")
+        if last and last in reg:
+            db.activate(last)
 
 
 @cli.command()
@@ -529,6 +585,128 @@ def history(limit):
         p(f"  Avg trades/day:  {stats.get('avg_trades', 0):.1f}")
 
 
+RECONCILE_TOLERANCE = 1.00  # dollars; anything larger is a real accounting gap
+
+
+def _print_trust_banner() -> None:
+    """
+    Every stats surface says whether the underlying P&L was ever checked against
+    the broker. Unverified numbers looked exactly as authoritative as real ones —
+    that is how a $6k accounting gap went unnoticed for months.
+    """
+    verified_at = db.get_meta("broker_verified_at", "")
+    if verified_at:
+        window = db.get_meta("broker_verified_window", "")
+        p(f"[green]✓ reconciled with broker {verified_at[:10]}"
+          f"{' — ' + window if window else ''}[/green]")
+        return
+    incomplete = sum(
+        1 for s in db.get_sessions(limit=100000) if "INCOMPLETE" in (s["notes"] or "")
+    )
+    warn = "[yellow]⚠ NOT reconciled against your broker"
+    if incomplete:
+        warn += f" — {incomplete} session(s) flagged INCOMPLETE"
+    p(warn + ". Run `j reconcile <broker total>`.[/yellow]")
+
+
+def _parse_money(raw) -> Optional[float]:
+    """
+    Read a dollar figure the way a brokerage prints it: '-$3,397.00', '($3,397)',
+    '+2754.00'. Returns None if it isn't a number.
+    """
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    negative = s.startswith("(") and s.endswith(")")
+    if negative:
+        s = s[1:-1]
+    for ch in "$, +":
+        s = s.replace(ch, "")
+    if not s:
+        return None
+    try:
+        val = float(s)
+    except ValueError:
+        return None
+    return -abs(val) if negative else val
+
+
+def _reconcile(journal_total: float, broker_total: float) -> tuple:
+    """Compare journal P&L to the brokerage figure. Returns (ok, delta)."""
+    delta = round(journal_total - broker_total, 2)
+    return abs(delta) <= RECONCILE_TOLERANCE, delta
+
+
+@cli.command(context_settings={"ignore_unknown_options": True})
+@click.argument("broker_total")
+@click.option("--since", default=None, help="Only compare sessions on/after this date (YYYY-MM-DD)")
+@click.option("--label", default="", help="What the broker figure covers, e.g. '3mo realized'")
+def reconcile(broker_total, since, label):
+    """
+    Check the journal against the number your broker shows. Records the result.
+
+    The journal is only worth trusting when it ties out to Robinhood exactly.
+    Run this after every sync:  j reconcile -3397 --since 2026-01-01
+
+    BROKER_TOTAL accepts a leading '-' without needing a '--' separator, and
+    tolerates the way brokerages format money: -$3,397.00 or ($3,397.00).
+    """
+    broker_total = _parse_money(broker_total)
+    if broker_total is None:
+        p("[red]Could not read that as a dollar amount.[/red]")
+        return
+    sessions = db.get_sessions(limit=100000)
+    if since:
+        sessions = [s for s in sessions if s["date"] >= since]
+    if not sessions:
+        p("[yellow]No sessions in that window. Run `j sync` first.[/yellow]")
+        return
+
+    journal_total = round(sum(s["total_pnl"] for s in sessions), 2)
+    flagged = [s for s in sessions if "INCOMPLETE" in (s["notes"] or "")]
+    ok, delta = _reconcile(journal_total, broker_total)
+
+    window = f"since {since}" if since else "all time"
+    p(f"\n[bold]RECONCILIATION — {window}[/bold]")
+    p(f"  Journal:  {pnl_color(journal_total)}   ({len(sessions)} sessions)")
+    p(f"  Broker:   {pnl_color(broker_total)}")
+    p(f"  Delta:    {pnl_color(delta)}")
+
+    if ok:
+        db.set_meta("broker_verified_pnl", str(broker_total))
+        db.set_meta("broker_verified_at", datetime.now().isoformat(timespec="seconds"))
+        db.set_meta("broker_verified_window", label or window)
+        p("\n  [green]✓ MATCH — journal ties out to the broker. "
+          "Behavioral stats are trustworthy.[/green]")
+        return
+
+    scale = max(abs(broker_total), 1.0)
+    if abs(delta) / scale <= 0.02:
+        db.set_meta("broker_verified_pnl", str(broker_total))
+        db.set_meta("broker_verified_at", datetime.now().isoformat(timespec="seconds"))
+        db.set_meta("broker_verified_window", (label or window) + f" (±${abs(delta):,.2f})")
+        p(f"\n  [green]✓ NEAR MATCH — off by ${abs(delta):,.2f} "
+          f"({100*abs(delta)/scale:.1f}%).[/green]")
+        p("  [dim]Small enough to be fees or a rounding boundary, not a structural "
+          "gap. Behavioral stats are usable; the total is ±this much.[/dim]")
+        return
+
+    db.set_meta("broker_verified_pnl", "")
+    db.set_meta("broker_verified_at", "")
+    p(f"\n  [red]✗ MISMATCH — the journal is off by ${abs(delta):,.2f} "
+      f"({100*abs(delta)/scale:.1f}%).[/red]")
+    if flagged:
+        p(f"  [yellow]{len(flagged)} session(s) are flagged INCOMPLETE. "
+          f"Those are the likely source:[/yellow]")
+        for s in flagged[:8]:
+            p(f"    [dim]{s['date']}  {s['notes']}[/dim]")
+    else:
+        p("  [dim]No sessions are flagged, so the gap is not from unresolved "
+          "legs — the fetch window probably misses orders. Widen it and re-sync.[/dim]")
+    p("  [dim]Do not draw conclusions from stats/patterns/quant until this "
+      "reads MATCH.[/dim]")
+
+
 @cli.command()
 @click.option("--account", "-a", "account", default=None,
               help="Account nickname or number tail (skips the picker)")
@@ -545,7 +723,8 @@ def sync(account, day, yes):
             p("[red]No active account. Run `j sync` (no --date) to choose one first.[/red]")
             return
         p(f"[dim]Syncing {day} for active account #…{active[-4:]}…[/dim]")
-        result = ingest.ingest_robinhood_session(day, account_number=active)
+        result = ingest.ingest_robinhood_session(
+            day, account_number=active, profile=db.get_account_login(active))
         if "error" in result:
             p(f"[red]{result['error']}[/red]")
             return
@@ -557,7 +736,7 @@ def sync(account, day, yes):
 
     # ── Full account import (pick → preview → confirm → write) ──
     if account:
-        number = ingest.resolve_account(account)
+        number = db.resolve_registered(account) or ingest.resolve_account(account)
         if not number:
             p(f"[red]No account matches '{account}'. Run `j accounts` to see options.[/red]")
             return
@@ -566,11 +745,33 @@ def sync(account, day, yes):
         if not number:
             return
 
+    # Switch to this account's own DB before touching anything.
+    entry = db.load_registry().get(number)
+    if entry is None:
+        # Adopt a nickname this database already knows before asking again —
+        # a pre-registry journal shouldn't re-prompt for what it has on file.
+        known = db.get_account_nicknames().get(number)
+        if known:
+            entry = db.register_account(
+                number, known, graded=(number == db.get_graded_account()))
+        else:
+            nick = click.prompt(
+                "Name this account (e.g. options / longterm / roth)").strip().lower()
+            graded = click.confirm(
+                "Apply your 0DTE compliance rules to this account?", default=False)
+            entry = db.register_account(number, nick or number[-4:], graded=graded)
+    db.activate(number)
+    db.set_account_nickname(number, entry["nickname"])
+    if entry.get("graded"):
+        db.set_graded_account(number)
+
+    login_profile = db.get_account_login(number)
     nicknames = db.get_account_nicknames()
     acct_label = f"{nicknames.get(number, 'account')} (#…{number[-4:]})"
-
-    p(f"[dim]Fetching option history for {acct_label}…[/dim]")
-    data = ingest.sync_account_history(number)
+    via = f" via login '{login_profile}'" if login_profile else ""
+    p(f"[dim]Fetching option history for {acct_label}{via} → "
+      f"{db.active_db_name()}…[/dim]")
+    data = ingest.sync_account_history(number, profile=login_profile)
     if "error" in data:
         p(f"[red]{data['error']}[/red]")
         return
@@ -581,45 +782,76 @@ def sync(account, day, yes):
     if data["trade_count"] == 0:
         return
 
-    # Replace guard — clear data belonging to a different (or legacy merged) account
+    # Each account owns its own database file, so syncing one can never touch
+    # another. Only a re-sync of THIS account replaces anything.
     active = db.get_active_account()
     existing_sessions = len(db.get_sessions(limit=100000))
-    needs_replace = (active != number) and existing_sessions > 0
-    if needs_replace:
-        if active:
-            cur = f"{nicknames.get(active, 'account')} #…{active[-4:]}"
-        else:
-            cur = "legacy mixed-account data"
-        if not click.confirm(
-            f"\n[!] This REPLACES the current journal ({cur}, {existing_sessions} "
-            f"sessions) with {acct_label}. Continue?",
-            default=False,
-        ):
-            p("[yellow]Aborted. Nothing changed.[/yellow]")
-            return
+    # Replace when this file already holds THIS account, or holds unclaimed
+    # pre-registry data that this account is now taking ownership of.
+    resyncing = existing_sessions > 0 and (active == number or not active)
+    stale = active and active != number and existing_sessions > 0
+
+    if stale:
+        # Pre-registry data: this file holds a different account than the one
+        # being synced. Never silently overwrite it.
+        cur = f"{nicknames.get(active, 'account')} #…{active[-4:]}"
+        p(f"\n[red]This database ({db.active_db_name()}) holds {cur} — "
+          f"{existing_sessions} sessions.[/red]")
+        p("[yellow]Refusing to overwrite it. Register the new account first:"
+          "\n  j accounts[/yellow]")
+        return
+
+    if resyncing:
+        owner = "existing" if active == number else "unclaimed legacy"
+        p(f"\n[dim]Replacing {existing_sessions} {owner} session(s) in "
+          f"{db.active_db_name()}.[/dim]")
 
     if not yes and not click.confirm("\nWrite these trades to the journal?", default=False):
         p("[yellow]Aborted. Nothing changed.[/yellow]")
         return
 
-    if needs_replace:
+    if resyncing:
         db.wipe_all_trade_data()
     db.set_active_account(number)
+    db.set_meta("last_account", number)
 
     res = ingest.write_trade_map(data["trade_map"], graded=graded)
     p(f"\n[green]Synced {res['sessions']} sessions, {res['trades']} trades "
       f"for {acct_label}.[/green]")
     if not graded:
         p("[dim]Stored as P&L record only (compliance rules not applied).[/dim]")
+    if res.get("incomplete"):
+        n = len(res["incomplete"])
+        p(f"[yellow]{n} session(s) flagged INCOMPLETE — their P&L is understated "
+          f"and excluded from any total you should trust.[/yellow]")
     if res.get("errors"):
         p(f"[yellow]{len(res['errors'])} date(s) had errors: {res['errors'][:3]}[/yellow]")
 
 
 @cli.command()
 @click.option("--import-history", is_flag=True, default=False, help="Import all trade history after login")
-def login(import_history):
-    """Authenticate with Robinhood and store session (handles MFA)."""
-    username = click.prompt("Robinhood username/email")
+@click.option("--profile", "-p", default=None, metavar="NAME",
+              help="Store this as a SECOND Robinhood login (e.g. -p longterm). "
+                   "Omit for your main login.")
+def login(import_history, profile):
+    """Authenticate with Robinhood and store session (handles MFA).
+
+    Accounts split across two Robinhood logins each need their own profile:
+
+      j login                      # main login
+      j login -p longterm          # the other one
+      j accounts -p longterm       # list what it can see
+    """
+    if profile:
+        p(f"[bold]Adding a second Robinhood login: '{profile}'[/bold]")
+        p(f"[dim]Credentials → {ingest.creds_file(profile)}"
+          f"\nSession     → {rh_auth.pickle_path(profile)}"
+          f"\nYour main login is untouched.[/dim]\n")
+    # click.prompt does not strip. A pasted email carrying a trailing space is
+    # accepted by Robinhood's format check but fails the credential lookup, so
+    # it surfaces as "Unable to log in with provided credentials" — identical
+    # to a wrong password.
+    username = click.prompt("Robinhood username/email").strip()
     password = click.prompt("Robinhood password", hide_input=True)
 
     try:
@@ -628,20 +860,46 @@ def login(import_history):
         p("[red]robin_stocks not installed. Run: pip install robin_stocks[/red]")
         return
 
-    # Clear stale pickle before fresh login
+    # Clear stale pickle for THIS profile before a fresh login. Scoped by
+    # profile — clearing the shared path would log out the other account.
     from pathlib import Path
-    pickle_path = Path.home() / ".tokens" / "robinhood.pickle"
+    pickle_path = Path(rh_auth.pickle_path(profile))
     if pickle_path.exists():
         try:
             pickle_path.unlink()
         except Exception:
             pass
 
-    p("[dim]Logging in — enter MFA code if prompted...[/dim]")
+    mfa = click.prompt("Authenticator code (blank if you don't use app 2FA)",
+                       default="", show_default=False).strip()
+
+    # Fingerprint what we're about to send. Reveals paste damage without ever
+    # printing the password; compare against your password manager.
+    import hashlib
+    pw_hash = hashlib.sha256(password.encode()).hexdigest()[:12]
+    p(f"[dim]Sending: {username!r} | password len={len(password)} "
+      f"sha256={pw_hash} ws={password != password.strip()}[/dim]")
+    if password != password.strip():
+        p("[yellow]Password has leading/trailing whitespace — that alone will fail.[/yellow]")
+
+    p("[dim]Logging in...[/dim]")
     try:
-        rh.login(username, password, expiresIn=86400, store_session=True)
-        ingest.save_rh_creds(username, password)
+        # Deliberately not rh.login() — it reports every failure as
+        # KeyError: 'access_token' and discards Robinhood's actual response.
+        rh_auth.login(username, password, mfa_code=mfa or None,
+                      profile=profile,
+                      echo=lambda m: p(f"[dim]{m}[/dim]"))
+        # Verify the session really works before persisting credentials, or a
+        # bad email gets cached and every later sync fails misleadingly.
+        if not rh.load_basic_profile():
+            raise RuntimeError("session not established — check email/password")
+        ingest.save_rh_creds(username, password, profile=profile)
         p("[green]Authenticated and session stored.[/green]")
+    except rh_auth.RHLoginError as e:
+        p(f"[red]Login failed: {e}[/red]")
+        if e.body:
+            p(f"[dim]Robinhood said: {e.body}[/dim]")
+        return
     except Exception as e:
         p(f"[red]Login failed: {e}[/red]")
         return
@@ -652,37 +910,103 @@ def login(import_history):
         ctx.invoke(sync)
 
 
+def _print_registered() -> None:
+    """Registered accounts, straight from accounts.json — no login needed."""
+    reg = db.load_registry()
+    if not reg:
+        p("[dim]No accounts registered yet.[/dim]")
+        return
+    p("\n[bold]REGISTERED ACCOUNTS[/bold]  [dim](local)[/dim]")
+    for number, e in sorted(reg.items(), key=lambda kv: kv[1].get("nickname") or ""):
+        graded = " [yellow]graded[/yellow]" if e.get("graded") else ""
+        dbfile = e.get("db", "?")
+        exists = (db._db_dir() / dbfile).exists()
+        state = "[dim]synced[/dim]" if exists else "[dim]not synced yet[/dim]"
+        p(f"  #…{number[-4:]}  [cyan]{e.get('nickname','?')}[/cyan]  "
+          f"[dim]{dbfile}[/dim]  {state}{graded}")
+    p(f"\n[dim]Use: j -A <nickname> <command>[/dim]")
+
+
 @cli.command()
+@click.option("--add", "add", nargs=2, default=None, metavar="ACCT NAME",
+              help="Register an account by number: --add 999887844 longterm")
+@click.option("--graded/--not-graded", "add_graded", default=False,
+              help="With --add: apply 0DTE compliance rules to it (default: no)")
 @click.option("--rename", "rename", nargs=2, default=None,
               metavar="ACCT NAME", help="Set a nickname: --rename 7844 longterm")
 @click.option("--set-graded", "set_graded", default=None,
               metavar="ACCT", help="Designate the 0DTE-graded account")
-def accounts(rename, set_graded):
-    """List Robinhood accounts, or rename / set the graded account."""
+@click.option("--local", "local", is_flag=True, default=False,
+              help="Show registered accounts without contacting Robinhood")
+@click.option("--profile", "-p", default=None, metavar="NAME",
+              help="Which Robinhood login to query (see `j login -p`)")
+def accounts(add, add_graded, rename, set_graded, local, profile):
+    """List Robinhood accounts, or add / rename / set the graded account."""
+    if add:
+        number, name = add
+        number = number.strip().lstrip("#.…")
+        if not number.isdigit() or len(number) < 8:
+            p(f"[red]'{number}' is not a full account number.[/red]")
+            p("[yellow]This needs the COMPLETE number (9 digits), not the "
+              "masked last-4 that the app and `j accounts` display. "
+              "A tail here would be sent to Robinhood as-is and every "
+              "fetch would come back empty.[/yellow]")
+            p("[dim]Run `j accounts` after `j login` — the picker registers "
+              "the full number for you.[/dim]")
+            return
+        name = name.strip().lower()
+        entry = db.register_account(number, name, graded=add_graded)
+        p(f"[green]Registered #…{number[-4:]} as '{name}' "
+          f"→ {entry['db']}[/green]")
+        if not add_graded:
+            p("[dim]Not graded — 0DTE compliance rules won't be applied.[/dim]")
+        p(f"[dim]Next: j -A {name} sync[/dim]")
+        return
+
+    if local:
+        _print_registered()
+        return
+
     if rename:
         selector, name = rename
-        number = ingest.resolve_account(selector)
+        number = db.resolve_registered(selector) or ingest.resolve_account(selector)
         if not number:
-            p(f"[red]No account matches '{selector}'.[/red]")
+            p(f"[red]No account matches '{selector}'. Add it: "
+              f"j accounts --add <number> {name}[/red]")
             return
-        db.set_account_nickname(number, name.strip().lower())
-        p(f"[green]#…{number[-4:]} → '{name.strip().lower()}'[/green]")
+        name = name.strip().lower()
+        db.register_account(number, name,
+                            graded=db.load_registry().get(number, {}).get("graded", False))
+        db.set_account_nickname(number, name)
+        p(f"[green]#…{number[-4:]} → '{name}'[/green]")
         return
 
     if set_graded:
-        number = ingest.resolve_account(set_graded)
+        number = db.resolve_registered(set_graded) or ingest.resolve_account(set_graded)
         if not number:
             p(f"[red]No account matches '{set_graded}'.[/red]")
             return
+        entry = db.load_registry().get(number, {})
+        db.register_account(number, entry.get("nickname") or number[-4:], graded=True)
         db.set_graded_account(number)
         p(f"[green]Graded account set to #…{number[-4:]}.[/green]")
         return
 
-    res = ingest.list_accounts()
+    res = ingest.list_accounts(profile=profile)
     if "error" in res:
-        p(f"[red]{res['error']}[/red]")
+        p(f"[yellow]{res['error']}[/yellow]")
+        _print_registered()
         return
-    p("\n[bold]ROBINHOOD ACCOUNTS[/bold]")
+    # Remember which login each account came from, so sync authenticates as the
+    # right identity instead of failing with an empty fetch.
+    for a in res["accounts"]:
+        num = a["account_number"]
+        entry = db.load_registry().get(num, {})
+        db.register_account(num, entry.get("nickname") or a["masked"],
+                            graded=entry.get("graded", False))
+        db.set_account_login(num, profile)
+    label = f"  [dim](login: {profile})[/dim]" if profile else ""
+    p(f"\n[bold]ROBINHOOD ACCOUNTS[/bold]{label}")
     for a in res["accounts"]:
         nick = f" [cyan]{a['nickname']}[/cyan]" if a["nickname"] else " [dim](unnamed)[/dim]"
         oc = a["option_order_count"]
@@ -704,9 +1028,16 @@ def sync_all():
 
 
 @cli.command()
-def stats():
+@click.option("--quant", is_flag=True, default=False,
+              help="Decision-level probability stats: edge, tilt, stop simulation")
+@click.pass_context
+def stats(ctx, quant):
     """Overall performance and compliance stats."""
+    if quant:
+        ctx.invoke(quant_stats)
+        return
     p(account_header())
+    _print_trust_banner()
     for period, days in [("30-day", 30), ("7-day", 7), ("All time", 365*5)]:
         s = db.get_compliance_stats(days=days)
         if not s.get("total_sessions"):
@@ -734,6 +1065,67 @@ def stats():
         p(f"\n[bold red]ACTIVE PATTERNS ({len(active)})[/bold red]")
         for pat in active[:3]:
             p(f"  [{pat['occurrences']}x] {pat['description'][:100]}")
+
+
+@cli.command("quant")
+def quant_stats():
+    """Decision-level probability stats: edge, tilt, stop simulation."""
+    from . import quant as Q
+
+    r = Q.full_report()
+    b, t, rk = r["baseline"], r["tilt"], r["risk"]
+
+    p(account_header())
+    p("\n[bold]EDGE[/bold]  [dim](decision level — one order = one decision)[/dim]")
+    p(f"  Win rate        [bold]{b['win_rate']*100:.1f}%[/bold]  "
+      f"[dim]95% CI {b['ci'][0]*100:.1f}–{b['ci'][1]*100:.1f}, n={b['n']}[/dim]")
+    p(f"  Payoff ratio    {b['payoff']:.2f}   [dim]avg win {b['avg_win']:.2f} / "
+      f"avg loss {b['avg_loss']:.2f}[/dim]")
+    p(f"  Breakeven WR    {b['breakeven_wr']*100:.1f}%   "
+      f"[dim](or payoff {b['req_payoff']:.2f} at your win rate)[/dim]")
+    edge_col = "green" if b["edge_pp"] > 0 else "red"
+    p(f"  EDGE            [{edge_col}]{b['edge_pp']:+.1f} pp[/{edge_col}]"
+      f"   [dim]P(edge>0) = {b['p_edge_pos']*100:.1f}%[/dim]")
+
+    p("\n[bold]TILT[/bold]  [dim](are outcomes independent?)[/dim]")
+    aw, al = t["after_win"], t["after_loss"]
+    p(f"  After a WIN     {aw[0]*100:.1f}%  [dim]n={aw[1]}[/dim]")
+    p(f"  After a LOSS    {al[0]*100:.1f}%  [dim]n={al[1]}[/dim]")
+    verdict = "CLUSTERED — not independent" if abs(t["z"]) > 1.96 else "independent"
+    p(f"  Runs test       z={t['z']:+.2f}  p={t['p']:.4f}  [bold]{verdict}[/bold]")
+
+    p("\n[bold]STOP SIMULATION[/bold]  [dim](if every loser were cut at X)[/dim]")
+    for s in r["loss_cap"]["sims"]:
+        col = "green" if s["total"] > 0 else "red"
+        p(f"  cap -${s['cap']:<4} [{col}]{s['total']:>+8.0f}[/{col}]  "
+          f"[dim]delta {s['delta']:+.0f}[/dim]")
+
+    p("\n[bold]BY DECISION # IN DAY[/bold]")
+    for s in r["sequence"]:
+        p(f"  #{s['label']:<4} {s['win_rate']*100:5.1f}%  "
+          f"[dim][{s['ci'][0]*100:4.1f}–{s['ci'][1]*100:4.1f}] n={s['n']:<4} "
+          f"exp {s['exp']:+.2f}[/dim]")
+
+    p("\n[bold]BY SYMBOL[/bold]  [dim](n>=25, Holm-corrected)[/dim]")
+    for s in r["symbols"]:
+        star = " [red]*[/red]" if s["p_adj"] < 0.05 else ""
+        p(f"  {s['symbol']:<6} {s['win_rate']*100:5.1f}%  "
+          f"[dim]n={s['n']:<4} exp {s['exp']:+7.2f}  p={s['p_adj']:.3f}[/dim]{star}")
+
+    p("\n[bold]RISK[/bold]")
+    p(f"  Sharpe (ann.)   {rk['sharpe']:.2f}")
+    p(f"  Kelly           {rk['kelly']*100:+.1f}%  "
+      f"[dim]{'no edge to size into' if rk['kelly'] < 0 else 'quarter-Kelly = %.1f%%' % (rk['kelly']/4*100)}[/dim]")
+    p(f"  Green days      {rk['green_days']}/{rk['days']} "
+      f"({rk['green_days']/rk['days']*100:.0f}%)")
+    p(f"  5 worst days    {rk['worst5']:.0f} of {rk['total']:.0f} total "
+      f"({rk['worst5']/rk['total']*100:.0f}%)")
+
+    found = Q.write_patterns(r)
+    if found:
+        p(f"\n[bold red]PATTERNS WRITTEN ({len(found)})[/bold red]")
+        for key, desc in found:
+            p(f"  [red]•[/red] {desc}")
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
