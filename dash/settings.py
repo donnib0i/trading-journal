@@ -39,8 +39,6 @@ _VALIDATORS = {
 def _check(key, value):
     if key not in DEFAULTS:
         raise KeyError(key)
-    if value is None:
-        return None
     typ, ok, msg = _VALIDATORS[key]
     try:
         cast = typ(value)
@@ -64,6 +62,13 @@ def get(key, account=None):
 
 
 def set_value(key, value, account=None):
+    if key not in DEFAULTS:
+        raise KeyError(key)
+    if value is None:
+        # None means "clear the override" — delete the row to restore default
+        with db.connect(account) as conn:
+            conn.execute("DELETE FROM settings WHERE key=?", (key,))
+        return
     cast = _check(key, value)
     with db.connect(account) as conn:
         conn.execute(

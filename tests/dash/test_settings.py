@@ -72,3 +72,25 @@ def test_overrides_records_change_date(acct):
     stamped = settings.overrides(acct)
     assert "MAX_TRADES_DAY" in stamped
     assert stamped["MAX_TRADES_DAY"].count("-") == 2  # ISO date
+
+
+def test_none_clears_an_override(acct):
+    settings.set_value("PER_TRADE_CAP", -75.0, acct)
+    assert settings.get("PER_TRADE_CAP", acct) == -75.0
+    settings.set_value("PER_TRADE_CAP", None, acct)
+    assert settings.get("PER_TRADE_CAP", acct) == rules.PER_TRADE_CAP
+    assert "PER_TRADE_CAP" not in settings.overrides(acct)
+
+
+def test_clearing_an_unset_key_is_a_no_op(acct):
+    settings.set_value("MAX_TRADES_DAY", None, acct)
+    assert settings.get("MAX_TRADES_DAY", acct) == rules.MAX_TRADES_DAY
+
+
+def test_none_is_still_rejected_for_an_unknown_key(acct):
+    with pytest.raises(KeyError):
+        settings.set_value("NOT_A_RULE", None, acct)
+
+
+def test_daily_target_still_reads_none_when_unset(acct):
+    assert settings.get("DAILY_TARGET", acct) is None
