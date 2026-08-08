@@ -117,31 +117,35 @@ def get_account_login(number: str) -> Optional[str]:
     return (load_registry().get(number, {}).get("login") or "") or None
 
 
-def activate(account_number: str) -> Path:
-    """
-    Point every subsequent query at this account's own database.
-    Creates and initialises the file on first use.
-    """
-    global DB_PATH
+def db_path_for(account_number: str) -> Path:
+    """Path to one account's database. Registers the account on first use."""
     reg = load_registry()
     entry = reg.get(account_number)
     if entry is None:
         entry = register_account(account_number, account_number[-4:])
-    DB_PATH = _db_dir() / entry["db"]
-    init_db()
-    return DB_PATH
-
-
-def active_db_name() -> str:
-    return DB_PATH.name
+    return _db_dir() / entry["db"]
 
 
 @contextmanager
-def get_conn():
-    conn = sqlite3.connect(DB_PATH, timeout=10)
+def connect(account_number: Optional[str] = None):
+    """
+    A connection to one account's database.
+
+    account_number=None means the process-global active database, which is what
+    the CLI uses. Passing an explicit account never mutates global state — the
+    dashboard serves several accounts in one process and must not race.
+    """
+    path = db_path_for(account_number) if account_number else DB_PATH
+    conn = sqlite3.connect(path, timeout=10)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=10000")
+    # A registry entry (db_path_for) does not guarantee the file has been
+    # initialised — an account can be registered without ever having been
+    # activate()d, e.g. a second account added to accounts.json that hasn't
+    # been synced yet. Every statement below is CREATE TABLE IF NOT EXISTS,
+    # so re-running it against an already-initialised database is a no-op.
+    conn.executescript(_SCHEMA_SQL)
     try:
         yield conn
         conn.commit()
@@ -152,9 +156,34 @@ def get_conn():
         conn.close()
 
 
-def init_db() -> None:
-    with get_conn() as conn:
-        conn.executescript("""
+@contextmanager
+def get_conn():
+    """Backwards-compatible alias for the active account's connection."""
+    with connect(None) as conn:
+        yield conn
+
+
+def activate(account_number: str) -> Path:
+    """
+    Point every subsequent global query at this account's own database.
+    Creates and initialises the file on first use.
+    """
+    global DB_PATH
+    DB_PATH = db_path_for(account_number)
+    init_db(account_number)
+    return DB_PATH
+
+
+def active_db_name() -> str:
+    return DB_PATH.name
+
+
+def init_db(account_number: Optional[str] = None) -> None:
+    with connect(account_number) as conn:
+        conn.executescript(_SCHEMA_SQL)
+
+
+_SCHEMA_SQL = """
         CREATE TABLE IF NOT EXISTS sessions (
             id          INTEGER PRIMARY KEY AUTOINCREMENT,
             date        TEXT NOT NULL UNIQUE,          -- YYYY-MM-DD
@@ -212,7 +241,47 @@ def init_db() -> None:
             key   TEXT PRIMARY KEY,
             value TEXT NOT NULL DEFAULT ''
         );
-        """)
+
+        -- Per-account rule and preference overrides. Values are JSON so a
+        -- setting can be a number, a string or null. Absent key = use the
+        -- default in journal/rules.py.
+        CREATE TABLE IF NOT EXISTS settings (
+            key        TEXT PRIMARY KEY,
+            value      TEXT NOT NULL,
+            updated_at TEXT DEFAULT (datetime('now'))
+        );
+
+        -- Panel visibility and order, per view.
+        CREATE TABLE IF NOT EXISTS dash_layout (
+            view       TEXT NOT NULL,
+            panel      TEXT NOT NULL,
+            visible    INTEGER NOT NULL DEFAULT 1,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (view, panel)
+        );
+
+        -- Today's live counters, so a browser refresh cannot reset a session.
+        CREATE TABLE IF NOT EXISTS dash_state (
+            date           TEXT PRIMARY KEY,
+            decision_count INTEGER NOT NULL DEFAULT 0,
+            streak         INTEGER NOT NULL DEFAULT 0,
+            updated_at     TEXT DEFAULT (datetime('now'))
+        );
+
+        -- Every time a hard lock fired, and whether it was overridden.
+        -- pnl_at_override is the day's P&L when the override was granted; a
+        -- further DAILY_STOP_HARD beyond that level re-locks the day.
+        CREATE TABLE IF NOT EXISTS lockouts (
+            id               INTEGER PRIMARY KEY AUTOINCREMENT,
+            date             TEXT NOT NULL,
+            rule             TEXT NOT NULL,
+            fired_at         TEXT DEFAULT (datetime('now')),
+            overridden       INTEGER NOT NULL DEFAULT 0,
+            override_reason  TEXT DEFAULT '',
+            override_at      TEXT,
+            pnl_at_override  REAL
+        );
+        """
 
 
 # ── Meta / account ops ───────────────────────────────────────────────────────
