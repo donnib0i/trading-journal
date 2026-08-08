@@ -136,17 +136,27 @@ def connect(account_number: Optional[str] = None):
     dashboard serves several accounts in one process and must not race.
     """
     path = db_path_for(account_number) if account_number else DB_PATH
-    conn = sqlite3.connect(path, timeout=10)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA busy_timeout=10000")
     # A registry entry (db_path_for) does not guarantee the file has been
     # initialised — an account can be registered without ever having been
     # activate()d, e.g. a second account added to accounts.json that hasn't
-    # been synced yet. Every statement below is CREATE TABLE IF NOT EXISTS,
-    # so re-running it against an already-initialised database is a no-op.
-    conn.executescript(_SCHEMA_SQL)
+    # been synced yet. Detect that case *before* opening the connection:
+    # sqlite3.connect() itself creates the file, so checking existence
+    # afterwards would always say "not new". A zero-byte file counts as
+    # new too — a previously aborted attempt can leave one on disk with
+    # no tables.
+    first_time = not path.exists() or path.stat().st_size == 0
+    conn = sqlite3.connect(path, timeout=10)
     try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=10000")
+        if first_time:
+            # Every statement in _SCHEMA_SQL is CREATE TABLE IF NOT EXISTS,
+            # but we still only pay for it once per file — running it on
+            # every connection would put a write-lock/commit boundary on
+            # every read-only call through get_conn(), including tight
+            # loops like add_trade() during a sync.
+            conn.executescript(_SCHEMA_SQL)
         yield conn
         conn.commit()
     except Exception:
