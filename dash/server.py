@@ -164,7 +164,9 @@ class Handler(BaseHTTPRequestHandler):
                 ctx = {"header": views.header(self.account),
                        "values": settings.all_values(self.account),
                        "overrides": settings.overrides(self.account),
-                       "defaults": settings.DEFAULTS}
+                       "defaults": settings.DEFAULTS,
+                       "layouts": {v: views.layout(v, self.account)
+                                   for v in views.PANELS}}
                 page = "settings.html"
             else:
                 return self._error(404, "not found")

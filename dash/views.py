@@ -18,6 +18,44 @@ def _week_start(day):
     return (d - timedelta(days=d.weekday())).isoformat()
 
 
+PANELS = {
+    "preflight": ["risk_budget", "week", "month", "patterns", "overrides"],
+    "live":      ["pnl", "counter", "streak", "entry", "trades"],
+    "review":    ["verdict", "calendar", "tilt", "stop_sim",
+                  "by_decision", "by_symbol", "session_strip"],
+}
+
+
+def layout(view, account=None):
+    """Panel order and visibility for a view.
+
+    Defaults: every panel in PANELS[view], visible, in PANELS order. A
+    stored `dash_layout` row overrides visibility and/or order for its
+    panel. A stored row whose panel is not in PANELS[view] is dropped —
+    the layout table must never be able to resurrect a panel the code no
+    longer has, e.g. after a panel is renamed or removed.
+    """
+    known = PANELS[view]                      # KeyError on an unknown view
+    with db.connect(account) as conn:
+        rows = conn.execute(
+            "SELECT panel, visible, sort_order FROM dash_layout WHERE view=?",
+            (view,),
+        ).fetchall()
+    stored = {r["panel"]: r for r in rows if r["panel"] in known}
+
+    def sort_key(panel):
+        if panel in stored:
+            return stored[panel]["sort_order"]
+        # Unstored panels keep their PANELS order, placed after every
+        # stored panel (offset by len(known) so they never collide with
+        # a stored sort_order in the 0..len(known)-1 range).
+        return len(known) + known.index(panel)
+
+    ordered = sorted(known, key=sort_key)
+    return [{"panel": p, "visible": bool(stored[p]["visible"]) if p in stored else True}
+            for p in ordered]
+
+
 def header(account=None):
     reg = db.load_registry()
     acct = account or db.get_active_account()
@@ -67,6 +105,7 @@ def preflight(account=None, day=None):
         "patterns": warnings,
         "overrides": store.override_history(30, account),
         "reconciled_through": h["reconciled_through"],
+        "layout": layout("preflight", account),
     }
 
 
@@ -83,6 +122,7 @@ def live(account=None, day=None):
                     "soft": vals["DAILY_STOP_SOFT"],
                     "cap": vals["PER_TRADE_CAP"],
                     "max_trades": vals["MAX_TRADES_DAY"]},
+        "layout": layout("live", account),
     }
 
 
@@ -95,4 +135,5 @@ def review(account=None, day=None):
         "report": report,
         "session_strip": store.day_trades(day, account),
         "daily": report["daily"],
+        "layout": layout("review", account),
     }

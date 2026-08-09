@@ -27,6 +27,9 @@
       <p>reconciled through: <span class="num" id="reconciled-through"></span></p>
       <button id="sync">sync now</button>
     </section>
+    <section class="panel" id="panels-tab"><h2>panels</h2>
+      <div id="panel-lists"></div>
+    </section>
   </main>
   <script id="data" type="application/json">{{DATA}}</script>
   <script src="/static/dash.js"></script>
@@ -87,6 +90,75 @@
         await DASH.post('/api/sync', {});
       } catch (err) { alert(err.message); }
     });
+
+    // panels tab — visibility + order, per view. State lives in `state`,
+    // a plain {view: [{panel, visible}, ...]} map seeded from the server's
+    // stored layout; every mutation re-renders from `state` and POSTs the
+    // full ordered list for that view so the server's sort_order matches
+    // what's on screen.
+    const state = JSON.parse(JSON.stringify(d.layouts));
+    const lists = document.querySelector('#panel-lists');
+
+    function renderPanelList(view) {
+      const box = document.createElement('div');
+      box.innerHTML = `<h3>${view}</h3>`;
+      state[view].forEach((p, i) => {
+        const row = document.createElement('div');
+        row.className = 'panel-row';
+        const label = document.createElement('label');
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = p.visible;
+        checkbox.dataset.view = view;
+        checkbox.dataset.panel = p.panel;
+        checkbox.addEventListener('change', () => {
+          p.visible = checkbox.checked;
+          savePanelLayout(view);
+        });
+        label.appendChild(checkbox);
+        label.appendChild(document.createTextNode(' ' + p.panel));
+        row.appendChild(label);
+
+        const up = document.createElement('button');
+        up.type = 'button';
+        up.textContent = '↑';
+        up.disabled = i === 0;
+        up.addEventListener('click', () => movePanel(view, i, -1));
+        row.appendChild(up);
+
+        const down = document.createElement('button');
+        down.type = 'button';
+        down.textContent = '↓';
+        down.disabled = i === state[view].length - 1;
+        down.addEventListener('click', () => movePanel(view, i, 1));
+        row.appendChild(down);
+
+        box.appendChild(row);
+      });
+      return box;
+    }
+
+    function renderPanelLists() {
+      lists.innerHTML = '';
+      Object.keys(state).forEach(view => lists.appendChild(renderPanelList(view)));
+    }
+
+    function movePanel(view, index, delta) {
+      const arr = state[view];
+      const j = index + delta;
+      if (j < 0 || j >= arr.length) return;
+      [arr[index], arr[j]] = [arr[j], arr[index]];
+      renderPanelLists();
+      savePanelLayout(view);
+    }
+
+    async function savePanelLayout(view) {
+      try {
+        await DASH.post('/api/layout', {view, panels: state[view]});
+      } catch (err) { alert(err.message); }
+    }
+
+    renderPanelLists();
   </script>
 </body>
 </html>
