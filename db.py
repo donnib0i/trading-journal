@@ -397,8 +397,8 @@ def get_session(day: str) -> Optional[sqlite3.Row]:
         return conn.execute("SELECT * FROM sessions WHERE date=?", (day,)).fetchone()
 
 
-def get_sessions(limit: int = 30) -> list:
-    with get_conn() as conn:
+def get_sessions(limit: int = 30, account=None) -> list:
+    with connect(account) as conn:
         return conn.execute(
             "SELECT * FROM sessions ORDER BY date DESC LIMIT ?", (limit,)
         ).fetchall()
@@ -448,8 +448,8 @@ def add_trade(
         return cur.lastrowid
 
 
-def get_trades(session_id: int) -> list:
-    with get_conn() as conn:
+def get_trades(session_id: int, account=None) -> list:
+    with connect(account) as conn:
         return conn.execute(
             "SELECT * FROM trades WHERE session_id=? ORDER BY trade_num, created_at",
             (session_id,)
@@ -494,8 +494,9 @@ def get_violations(session_id: int = None, limit: int = 20) -> list:
 
 # ── Pattern ops ──────────────────────────────────────────────────────────────
 
-def upsert_pattern(key: str, description: str, day: str, active: bool = True) -> None:
-    with get_conn() as conn:
+def upsert_pattern(key: str, description: str, day: str,
+                    active: bool = True, account=None) -> None:
+    with connect(account) as conn:
         existing = conn.execute("SELECT * FROM patterns WHERE pattern_key=?", (key,)).fetchone()
         if existing:
             dates = json.loads(existing["session_dates"])
@@ -514,8 +515,8 @@ def upsert_pattern(key: str, description: str, day: str, active: bool = True) ->
             """, (key, description, json.dumps([day]), day, int(active)))
 
 
-def get_active_patterns() -> list:
-    with get_conn() as conn:
+def get_active_patterns(account=None) -> list:
+    with connect(account) as conn:
         return conn.execute(
             "SELECT * FROM patterns WHERE active=1 ORDER BY occurrences DESC"
         ).fetchall()

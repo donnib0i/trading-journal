@@ -49,7 +49,7 @@ def preflight(account=None, day=None):
             "WHERE strftime('%Y-%m', date) = ?", (day[:7],)
         ).fetchone()["t"]
 
-    _, warnings = patterns_mod.get_preflight_warnings(day)
+    _, warnings = patterns_mod.get_preflight_warnings(day, account=account)
 
     return {
         "account": h["account"],

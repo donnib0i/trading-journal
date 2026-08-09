@@ -222,13 +222,13 @@ def detect_time_of_day_pattern(sessions: list, trades_list: list) -> List[dict]:
 
 # ── Main scan ─────────────────────────────────────────────────────────────────
 
-def run_pattern_scan(today: str = None) -> List[dict]:
+def run_pattern_scan(today: str = None, account=None) -> List[dict]:
     """
     Run all pattern detectors on the last 60 days of sessions.
     Persists found patterns to DB. Returns list of active patterns.
     """
     today = today or date.today().isoformat()
-    sessions = db.get_sessions(limit=60)
+    sessions = db.get_sessions(limit=60, account=account)
 
     if not sessions:
         return []
@@ -244,7 +244,7 @@ def run_pattern_scan(today: str = None) -> List[dict]:
     # get all trades for time-of-day analysis (last 30 sessions)
     all_trades = []
     for s in sessions[:30]:
-        all_trades.extend(db.get_trades(s["id"]))
+        all_trades.extend(db.get_trades(s["id"], account=account))
     all_detected += detect_time_of_day_pattern(sessions, all_trades)
 
     # persist to DB
@@ -255,12 +255,13 @@ def run_pattern_scan(today: str = None) -> List[dict]:
             key=p["key"],
             description=p["description"],
             day=last_date,
+            account=account,
         )
 
     return all_detected
 
 
-def get_preflight_warnings(today: str = None) -> Tuple[List[dict], List[str]]:
+def get_preflight_warnings(today: str = None, account=None) -> Tuple[List[dict], List[str]]:
     """
     Called before session starts.
     Returns (active_patterns, warning_messages).
@@ -270,9 +271,9 @@ def get_preflight_warnings(today: str = None) -> Tuple[List[dict], List[str]]:
     weekday = today_date.weekday()
 
     # run fresh scan
-    run_pattern_scan(today)
+    run_pattern_scan(today, account=account)
 
-    patterns = db.get_active_patterns()
+    patterns = db.get_active_patterns(account=account)
     warnings = []
 
     # filter to patterns relevant to today
