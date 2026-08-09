@@ -54,17 +54,31 @@ def free_port(start: int) -> int:
 def _render(name, ctx):
     """Minimal templating: replace {{key}} with the JSON-encoded value.
 
-    All page data is delivered as one JSON blob and rendered by dash.js, so
-    there is no user text interpolated into HTML and therefore no XSS surface.
+    Page data is delivered as one JSON blob inside a <script type=
+    "application/json"> tag, never interpolated into HTML attributes or
+    markup. That blob still sits inside an HTML document, though, so any
+    "<" in a string value could influence how the HTML tokenizer parses the
+    rest of the page (e.g. "</script>" closes the tag early; "<!--<script"
+    puts the tokenizer into script-data-double-escaped state where the
+    element's own closing tag no longer applies). Escaping every "<" to
+    "\\u003c" prevents any value from being able to do that, and is lossless
+    through JSON.parse since "<" has no special meaning in JSON. U+2028/U+2029
+    are escaped too because they are valid JSON string characters but invalid
+    in a raw JS string literal in some engines — not required inside a
+    <script type="application/json"> block, but cheap insurance if this
+    templating is ever reused for an inline <script> of executable JS.
     """
     html = (TEMPLATES / name).read_text()
-    # The JSON blob sits inside a <script type="application/json"> tag. If any
-    # string value in ctx (a note copied from Robinhood, say) contained the
-    # literal text "</script>", it would close that tag early and let raw text
-    # run as HTML/script in the browser. Escaping the slash is the standard
-    # guard for embedding JSON in a script tag; it round-trips fine through
-    # JSON.parse since JSON does not treat "<\/" specially.
-    blob = json.dumps(ctx, default=str, ensure_ascii=False).replace("</", "<\\/")
+    blob = (json.dumps(ctx, default=str, ensure_ascii=False)
+            .replace("<", "\\u003c")
+            .replace(" ", "\\u2028")
+            .replace(" ", "\\u2029"))
+    # {{DATA}} must be substituted before {{CSRF}}. If a stored value ever
+    # contained the literal text "{{CSRF}}", substituting CSRF first would
+    # plant the real token inside the JSON blob, then get serialized right
+    # back out to any viewer who can read that value — a live exfiltration
+    # path. Doing DATA first means the CSRF replacement only ever touches the
+    # one placeholder written into the template file, not user/broker data.
     return html.replace("{{DATA}}", blob) \
                .replace("{{CSRF}}", CSRF_TOKEN)
 
@@ -177,6 +191,8 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         try:
             body = self._body()
+            if not isinstance(body, dict):
+                raise ValueError("request body must be a JSON object")
         except Exception:
             return self._error(400, "malformed request body")
 

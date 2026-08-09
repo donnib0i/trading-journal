@@ -1,4 +1,5 @@
 import json
+import re
 import socket
 import threading
 import urllib.error
@@ -128,6 +129,40 @@ def test_unknown_static_path_cannot_escape(live_server):
     with pytest.raises(urllib.error.HTTPError) as e:
         urllib.request.urlopen(base + "/static/../../db.py", timeout=5)
     assert e.value.code in (403, 404)
+
+
+@pytest.mark.parametrize("payload", [None, 5, "hi", [1, 2, 3]])
+def test_non_object_body_is_400(live_server, payload):
+    """A body that parses as JSON but isn't an object (null/number/string/
+    array) used to crash the handler with AttributeError on body.get('day'),
+    dropping the connection with no response at all instead of a 400."""
+    _, base = live_server
+    with pytest.raises(urllib.error.HTTPError) as e:
+        post(base, "/api/trade", payload, token=server.CSRF_TOKEN, origin=base)
+    assert e.value.code == 400
+
+
+def test_rendered_blob_has_no_literal_angle_bracket_and_round_trips():
+    """A stored value containing "<!--<script" puts the HTML tokenizer into
+    script-data-double-escaped state, where the element's own </script> no
+    longer closes it — swallowing everything after, including the CSRF meta
+    tag. Escaping every "<" in the JSON blob prevents any value from being
+    able to influence HTML tokenization at all, and must still round-trip
+    losslessly through JSON.parse."""
+    payload = "<!--<script>x</script ><script>alert(1)</script>"
+    ctx = {"header": {}, "notes": payload}
+    html = server._render("live.html", ctx)
+
+    match = re.search(
+        r'<script id="data" type="application/json">(.*?)</script>',
+        html, re.S)
+    assert match, "the data script tag must survive intact"
+    blob = match.group(1)
+
+    assert "<" not in blob
+    assert json.loads(blob) == ctx
+
+    assert '<meta name="csrf"' in html
 
 
 def test_free_port_skips_a_busy_one():
