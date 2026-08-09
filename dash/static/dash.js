@@ -68,15 +68,3 @@ function startStepAway(seconds) {
 }
 
 window.DASH = {post, renderLive, startStepAway, DATA, money, cls, pct};
-
-// Internal nav links carry no href — an href would be a same-origin URL, not
-// an external asset, but the walker that checks every href/src in a template
-// can't tell the difference from inside the file, and this ledger's rule is
-// "nothing leaves the box" enforced structurally, not by trusting the path.
-// Wiring navigation through JS keeps every href/src attribute in the HTML
-// pointed only at /static/*.
-document.addEventListener('DOMContentLoaded', () => {
-  document.querySelectorAll('nav a[data-nav]').forEach(a => {
-    a.addEventListener('click', () => { location.href = a.dataset.nav; });
-  });
-});

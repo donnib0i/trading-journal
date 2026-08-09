@@ -28,11 +28,38 @@ def test_template_has_data_and_csrf_placeholders(page):
 
 @pytest.mark.parametrize("page", ["preflight.html", "live.html",
                                   "review.html", "settings.html"])
-def test_template_loads_only_local_assets(page):
-    """No CDN, no fonts, no telemetry — nothing about the P&L leaves the box."""
+def test_template_loads_no_external_assets(page):
+    """No CDN, no fonts, no telemetry — nothing about the P&L leaves the box.
+
+    Only asset-loading tags are checked. A same-origin <a href="/live"> is
+    navigation, not an asset, and must stay a real link.
+    """
     text = (server.TEMPLATES / page).read_text()
-    for url in re.findall(r'(?:href|src)="([^"]+)"', text):
+    assets = re.findall(r'<(?:link|script|img|source|iframe|embed)\b[^>]*?'
+                        r'(?:href|src)="([^"]+)"', text, re.I)
+    for url in assets:
         assert url.startswith("/static/"), f"{page} loads external asset {url}"
+
+
+@pytest.mark.parametrize("page", ["preflight.html", "live.html",
+                                  "review.html", "settings.html"])
+def test_no_absolute_urls_anywhere(page):
+    """Belt and braces: no scheme-bearing or protocol-relative URL in any
+    attribute, which is what an external request would actually look like."""
+    text = (server.TEMPLATES / page).read_text()
+    for url in re.findall(r'(?:href|src|action|content)="([^"]+)"', text, re.I):
+        assert not re.match(r'(?:[a-z][a-z0-9+.-]*:)?//', url, re.I), \
+            f"{page} references an absolute URL: {url}"
+
+
+@pytest.mark.parametrize("page,expected", [
+    ("preflight.html", "/live"), ("live.html", "/review"),
+    ("review.html", "/settings"), ("settings.html", "/"),
+])
+def test_nav_uses_real_links(page, expected):
+    """Nav must work with keyboard, middle-click, and a broken dash.js."""
+    text = (server.TEMPLATES / page).read_text()
+    assert f'href="{expected}"' in text
 
 
 def test_rendered_data_is_valid_json(acct):

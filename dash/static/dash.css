@@ -20,7 +20,7 @@
 body { margin:0; background:var(--bg); color:var(--ink); font-family:var(--sans); }
 header.top { display:flex; gap:1rem; align-items:center; padding:.75rem 1.25rem;
   border-bottom:1px solid var(--line); background:var(--surf); }
-header.top nav a { color:var(--ink2); text-decoration:none; margin-right:1rem; cursor:pointer; }
+header.top nav a { color:var(--ink2); text-decoration:none; margin-right:1rem; }
 header.top nav a.on { color:var(--ink); font-weight:600; }
 .banner { padding:.5rem 1.25rem; background:var(--warn); color:#fff; font-size:.85rem; }
 main { padding:1.25rem; display:grid; gap:1rem;
