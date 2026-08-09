@@ -1,0 +1,98 @@
+"""View models. The only module that knows what a screen needs.
+
+Returns plain dicts, never HTML. When this becomes a hosted app these shapes
+are the API responses unchanged; only the templates get thrown away.
+"""
+from datetime import date, timedelta
+
+from .. import db, patterns as patterns_mod, quant, rules
+from . import settings, store
+
+
+def _today(day=None):
+    return day or date.today().isoformat()
+
+
+def _week_start(day):
+    d = date.fromisoformat(day)
+    return (d - timedelta(days=d.weekday())).isoformat()
+
+
+def header(account=None):
+    reg = db.load_registry()
+    acct = account or db.get_active_account()
+    accounts = [{"number": num, "nickname": e.get("nickname", num[-4:]),
+                 "graded": bool(e.get("graded"))}
+                for num, e in sorted(reg.items())]
+    nickname = reg.get(acct, {}).get("nickname", (acct or "")[-4:])
+    with db.connect(acct) as conn:
+        row = conn.execute(
+            "SELECT value FROM meta WHERE key='reconciled_through'"
+        ).fetchone()
+    return {"account": acct, "nickname": nickname, "accounts": accounts,
+            "reconciled_through": row["value"] if row else None}
+
+
+def preflight(account=None, day=None):
+    day = _today(day)
+    vals = settings.all_values(account)
+    h = header(account)
+
+    ws = _week_start(day)
+    with db.connect(account) as conn:
+        week_pnl = conn.execute(
+            "SELECT COALESCE(SUM(total_pnl),0) AS t FROM sessions "
+            "WHERE date >= ? AND date < date(?, '+7 days')", (ws, ws)
+        ).fetchone()["t"]
+        month_pnl = conn.execute(
+            "SELECT COALESCE(SUM(total_pnl),0) AS t FROM sessions "
+            "WHERE strftime('%Y-%m', date) = ?", (day[:7],)
+        ).fetchone()["t"]
+
+    _, warnings = patterns_mod.get_preflight_warnings(day)
+
+    return {
+        "account": h["account"],
+        "day": day,
+        "risk_budget": {
+            "buying_power": vals["OPTIONS_BUYING_POWER"],
+            "risk_per_trade": rules.RISK_PER_TRADE,
+            "contract_size": rules.CONTRACT_SIZE,
+            "max_concurrent": rules.MAX_CONCURRENT,
+        },
+        "week": {"pnl": round(week_pnl, 2), "target": vals["WEEKLY_TARGET"],
+                 "start": ws,
+                 "days_left": 4 - date.fromisoformat(day).weekday()},
+        "month": {"pnl": round(month_pnl, 2), "target": vals["MONTHLY_TARGET"]},
+        "patterns": warnings,
+        "overrides": store.override_history(30, account),
+        "reconciled_through": h["reconciled_through"],
+    }
+
+
+def live(account=None, day=None):
+    day = _today(day)
+    vals = settings.all_values(account)
+    return {
+        "account": header(account)["account"],
+        "day": day,
+        "state": store.live_state(day, account),
+        "trades": store.day_trades(day, account),
+        "rules": vals,
+        "markers": {"hard": vals["DAILY_STOP_HARD"],
+                    "soft": vals["DAILY_STOP_SOFT"],
+                    "cap": vals["PER_TRADE_CAP"],
+                    "max_trades": vals["MAX_TRADES_DAY"]},
+    }
+
+
+def review(account=None, day=None):
+    day = _today(day)
+    report = quant.full_report(account)
+    return {
+        "account": header(account)["account"],
+        "day": day,
+        "report": report,
+        "session_strip": store.day_trades(day, account),
+        "daily": report["daily"],
+    }

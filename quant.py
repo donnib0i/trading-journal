@@ -73,12 +73,12 @@ def bootstrap_mean_ci(vals, iters=10000, seed=42):
 
 # ── data ──────────────────────────────────────────────────────────────────
 
-def load_decisions():
+def load_decisions(account=None):
     """One row per order: (date, seq_in_day, pnl, symbol, side).
 
     Falls back to fill-level rows for any trade with no order id in notes.
     """
-    with db.get_conn() as conn:
+    with db.connect(account) as conn:
         rows = conn.execute("""
             select s.date, t.symbol, t.side, t.pnl, t.trade_num, t.notes, t.id
             from trades t join sessions s on t.session_id = s.id
@@ -278,8 +278,8 @@ def write_patterns(report=None, day=None):
     return found
 
 
-def full_report():
-    dec = load_decisions()
+def full_report(account=None):
+    dec = load_decisions(account)
     return {
         "baseline": baseline(dec),
         "sequence": by_sequence(dec),
