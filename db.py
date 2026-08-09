@@ -188,6 +188,21 @@ def active_db_name() -> str:
     return DB_PATH.name
 
 
+def current_account() -> Optional[str]:
+    """The account number whose database is currently active.
+
+    Derived from DB_PATH rather than from a meta key, so it always reflects
+    what activate() actually did — including the -A flag on this invocation.
+    The `active_account` meta key is written only by the dashboard's own
+    switcher and does not track the CLI flag.
+    """
+    name = DB_PATH.name
+    for number, entry in load_registry().items():
+        if entry.get("db") == name:
+            return number
+    return None
+
+
 def init_db(account_number: Optional[str] = None) -> None:
     with connect(account_number) as conn:
         conn.executescript(_SCHEMA_SQL)

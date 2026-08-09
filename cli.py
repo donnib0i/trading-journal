@@ -1036,13 +1036,11 @@ def sync_all():
               help="Don't open a browser")
 def dash(port, no_open):
     """Open the visual dashboard — preflight, live and review."""
-    account = db.get_active_account()
+    account = db.current_account()
     try:
         dash_server.enforce_token_permissions()
     except PermissionError as exc:
-        p("Refusing to start: cannot secure ~/.tokens", "red")
-        p(str(exc), "dim")
-        return
+        raise click.ClickException(f"Refusing to start: cannot secure ~/.tokens: {exc}")
 
     chosen = dash_server.free_port(port)
     if chosen != port:
@@ -1052,9 +1050,12 @@ def dash(port, no_open):
 
     p(f"Dashboard on {url}  (loopback only — not reachable from your network)", "green")
     p("Ctrl-C to stop.", "dim")
-    if not no_open:
-        webbrowser.open(url)
     try:
+        if not no_open:
+            try:
+                webbrowser.open(url)
+            except Exception:
+                p("Could not open a browser — visit the URL above.", "dim")
         httpd.serve_forever()
     except KeyboardInterrupt:
         p("\nStopped.", "dim")
