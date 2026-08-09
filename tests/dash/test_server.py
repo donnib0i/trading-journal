@@ -1,0 +1,139 @@
+import json
+import socket
+import threading
+import urllib.error
+import urllib.request
+
+import pytest
+
+from journal import db
+from journal.dash import server, store
+
+
+@pytest.fixture
+def live_server(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "_db_dir", lambda: tmp_path)
+    monkeypatch.setattr(db, "_registry_path", lambda: tmp_path / "accounts.json")
+    db.register_account("999999999", "test")
+    db.activate("999999999")   # scopes the process-global DB_PATH too
+    monkeypatch.setattr(server, "enforce_token_permissions", lambda: None)
+    httpd = server.make_server("999999999", server.free_port(8899))
+    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t.start()
+    yield httpd, f"http://127.0.0.1:{httpd.server_port}"
+    httpd.shutdown()
+
+
+def post(base, path, payload, token=None, origin=None):
+    req = urllib.request.Request(
+        base + path, data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"}, method="POST")
+    if token is not None:
+        req.add_header("X-CSRF-Token", token)
+    if origin is not None:
+        req.add_header("Origin", origin)
+    return urllib.request.urlopen(req, timeout=5)
+
+
+def test_binds_to_loopback_only(live_server):
+    httpd, _ = live_server
+    assert httpd.server_address[0] == "127.0.0.1"
+
+
+def test_not_reachable_on_lan_address(live_server):
+    httpd, _ = live_server
+    lan = socket.gethostbyname(socket.gethostname())
+    if lan.startswith("127."):
+        pytest.skip("host has no non-loopback address")
+    s = socket.socket()
+    s.settimeout(2)
+    with pytest.raises((ConnectionRefusedError, OSError)):
+        s.connect((lan, httpd.server_port))
+
+
+def test_get_pages_render(live_server):
+    _, base = live_server
+    for path in ("/", "/live", "/review", "/settings"):
+        with urllib.request.urlopen(base + path, timeout=5) as r:
+            assert r.status == 200
+            assert b"<html" in r.read().lower()
+
+
+def test_no_cors_headers(live_server):
+    _, base = live_server
+    with urllib.request.urlopen(base + "/", timeout=5) as r:
+        assert not any(k.lower().startswith("access-control-")
+                       for k in r.headers.keys())
+
+
+def test_post_without_csrf_token_is_403(live_server):
+    _, base = live_server
+    with pytest.raises(urllib.error.HTTPError) as e:
+        post(base, "/api/trade", {"symbol": "SPY", "side": "call", "pnl": 10},
+             origin=base)
+    assert e.value.code == 403
+
+
+def test_post_with_foreign_origin_is_403(live_server):
+    _, base = live_server
+    with pytest.raises(urllib.error.HTTPError) as e:
+        post(base, "/api/trade", {"symbol": "SPY", "side": "call", "pnl": 10},
+             token=server.CSRF_TOKEN, origin="http://evil.example")
+    assert e.value.code == 403
+
+
+def test_post_without_origin_is_403(live_server):
+    _, base = live_server
+    with pytest.raises(urllib.error.HTTPError) as e:
+        post(base, "/api/trade", {"symbol": "SPY", "side": "call", "pnl": 10},
+             token=server.CSRF_TOKEN)
+    assert e.value.code == 403
+
+
+def test_valid_post_creates_a_trade(live_server):
+    _, base = live_server
+    r = post(base, "/api/trade", {"symbol": "spy", "side": "call", "pnl": -80},
+             token=server.CSRF_TOKEN, origin=base)
+    body = json.loads(r.read())
+    assert body["state"]["total_pnl"] == -80.0
+    assert len(body["state"]["cap_warnings"]) == 1
+
+
+@pytest.mark.parametrize("payload", [
+    {"symbol": "'; DROP TABLE trades;--", "side": "call", "pnl": 1},
+    {"symbol": "SPY", "side": "long", "pnl": 1},
+    {"symbol": "SPY", "side": "call", "pnl": "abc"},
+    {"symbol": "SPY", "side": "call", "pnl": 1e30},
+])
+def test_invalid_trade_payload_is_400(live_server, payload):
+    _, base = live_server
+    with pytest.raises(urllib.error.HTTPError) as e:
+        post(base, "/api/trade", payload, token=server.CSRF_TOKEN, origin=base)
+    assert e.value.code == 400
+
+
+def test_editing_a_synced_trade_is_409(live_server):
+    _, base = live_server
+    sid = db.upsert_session("2026-08-10", 0, 0)
+    tid = db.add_trade(sid, "SPY", "call", -27.0, notes="order:6a74a991")
+    with pytest.raises(urllib.error.HTTPError) as e:
+        post(base, f"/api/trade/{tid}", {"symbol": "SPY", "side": "call", "pnl": -1},
+             token=server.CSRF_TOKEN, origin=base)
+    assert e.value.code == 409
+    assert store.SYNCED_ERROR in e.value.read().decode()
+
+
+def test_unknown_static_path_cannot_escape(live_server):
+    _, base = live_server
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(base + "/static/../../db.py", timeout=5)
+    assert e.value.code in (403, 404)
+
+
+def test_free_port_skips_a_busy_one():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen(1)
+    busy = s.getsockname()[1]
+    assert server.free_port(busy) != busy
+    s.close()

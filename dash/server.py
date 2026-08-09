@@ -1,0 +1,238 @@
+"""Localhost-only HTTP server for the dashboard.
+
+Bound to 127.0.0.1 and never 0.0.0.0 — the ledger and a live brokerage session
+are on this machine. Localhost is still reachable by JavaScript on any page the
+user has open, so every mutating request needs a CSRF token AND a same-origin
+Origin header. Without both, a random website could write trades.
+"""
+import json
+import os
+import re
+import secrets
+import socket
+import stat
+import sys
+import traceback
+from datetime import date
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+from .. import db
+from . import settings, store, views
+
+HERE = Path(__file__).parent
+STATIC = HERE / "static"
+TEMPLATES = HERE / "templates"
+
+CSRF_TOKEN = secrets.token_urlsafe(32)
+
+CONTENT_TYPES = {".css": "text/css", ".js": "application/javascript",
+                 ".html": "text/html; charset=utf-8"}
+
+
+def enforce_token_permissions():
+    """The Robinhood session pickle must not be group- or world-readable."""
+    tdir = Path.home() / ".tokens"
+    if not tdir.exists():
+        return
+    os.chmod(tdir, stat.S_IRWXU)                       # 0700
+    for p in tdir.glob("robinhood*.pickle"):
+        os.chmod(p, stat.S_IRUSR | stat.S_IWUSR)       # 0600
+
+
+def free_port(start: int) -> int:
+    for port in range(start, start + 50):
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                continue
+    raise RuntimeError("no free port in range")
+
+
+def _render(name, ctx):
+    """Minimal templating: replace {{key}} with the JSON-encoded value.
+
+    All page data is delivered as one JSON blob and rendered by dash.js, so
+    there is no user text interpolated into HTML and therefore no XSS surface.
+    """
+    html = (TEMPLATES / name).read_text()
+    # The JSON blob sits inside a <script type="application/json"> tag. If any
+    # string value in ctx (a note copied from Robinhood, say) contained the
+    # literal text "</script>", it would close that tag early and let raw text
+    # run as HTML/script in the browser. Escaping the slash is the standard
+    # guard for embedding JSON in a script tag; it round-trips fine through
+    # JSON.parse since JSON does not treat "<\/" specially.
+    blob = json.dumps(ctx, default=str, ensure_ascii=False).replace("</", "<\\/")
+    return html.replace("{{DATA}}", blob) \
+               .replace("{{CSRF}}", CSRF_TOKEN)
+
+
+class Handler(BaseHTTPRequestHandler):
+    account = None
+    server_version = "journal-dash"
+
+    # ── plumbing ─────────────────────────────────────────────────────────
+    def log_message(self, fmt, *args):
+        """Method, path and status only — never tokens, never account numbers.
+
+        BaseHTTPRequestHandler calls this from more than one place with
+        different argument shapes:
+          - log_request(): log_message('"%s" %s %s', requestline, code, size)
+            -> args[1] is the numeric status code.
+          - log_error() on a socket timeout before the request line was even
+            parsed: log_error("Request timed out: %r", exc) -> only one arg,
+            and self.command/self.path may not exist yet on this connection.
+        Guard both: never index into args blindly, never assume self.path
+        or self.command are set.
+        """
+        status = args[1] if len(args) > 1 else "-"
+        method = getattr(self, "command", "-") or "-"
+        path = (getattr(self, "path", "-") or "-").split("?")[0]
+        print(f"{method} {path} {status}", file=sys.stderr)
+
+    def _send(self, code, body: bytes, ctype="application/json"):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, code, obj):
+        self._send(code, json.dumps(obj, default=str, ensure_ascii=False).encode())
+
+    def _error(self, code, message):
+        self._json(code, {"error": message})
+
+    def _server_error(self, exc):
+        """A 500 must never leak a traceback, a filesystem path, or account
+        data into the browser. Log the real detail server-side (stderr, not
+        the access log) and hand the client a fixed, generic message."""
+        traceback.print_exc(file=sys.stderr)
+        return self._error(500, "internal error")
+
+    def _same_origin(self):
+        origin = self.headers.get("Origin")
+        if not origin:
+            return False
+        expected = f"http://127.0.0.1:{self.server.server_port}"
+        return origin in (expected, f"http://localhost:{self.server.server_port}")
+
+    def _authorised(self):
+        return (self.headers.get("X-CSRF-Token") == CSRF_TOKEN
+                and self._same_origin())
+
+    def _body(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > 64_000:
+            raise ValueError("payload too large")
+        return json.loads(self.rfile.read(length) or b"{}")
+
+    # ── GET ──────────────────────────────────────────────────────────────
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        try:
+            if path.startswith("/static/"):
+                return self._serve_static(path)
+            if path == "/":
+                ctx = views.preflight(self.account)
+                page = "preflight.html"
+            elif path == "/live":
+                ctx = views.live(self.account)
+                ctx["state"] = vars(ctx["state"])
+                page = "live.html"
+            elif path == "/review":
+                ctx = views.review(self.account)
+                page = "review.html"
+            elif path == "/settings":
+                ctx = {"header": views.header(self.account),
+                       "values": settings.all_values(self.account),
+                       "overrides": settings.overrides(self.account),
+                       "defaults": settings.DEFAULTS}
+                page = "settings.html"
+            else:
+                return self._error(404, "not found")
+            ctx["header"] = ctx.get("header") or views.header(self.account)
+            return self._send(200, _render(page, ctx).encode(),
+                              "text/html; charset=utf-8")
+        except Exception as exc:                      # never leak a traceback
+            return self._server_error(exc)
+
+    def _serve_static(self, path):
+        name = path[len("/static/"):]
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
+            return self._error(403, "forbidden")
+        target = (STATIC / name).resolve()
+        if not str(target).startswith(str(STATIC.resolve())) or not target.exists():
+            return self._error(404, "not found")
+        ctype = CONTENT_TYPES.get(target.suffix, "application/octet-stream")
+        return self._send(200, target.read_bytes(), ctype)
+
+    # ── POST ─────────────────────────────────────────────────────────────
+    def do_POST(self):
+        if not self._authorised():
+            return self._error(403, "forbidden")
+        path = self.path.split("?")[0]
+        try:
+            body = self._body()
+        except Exception:
+            return self._error(400, "malformed request body")
+
+        day = body.get("day") or date.today().isoformat()
+        try:
+            if path == "/api/trade":
+                store.add_manual_trade(day, body.get("symbol"), body.get("side"),
+                                       body.get("pnl"), account=self.account)
+            elif re.fullmatch(r"/api/trade/\d+", path):
+                store.edit_trade(int(path.rsplit("/", 1)[1]), body.get("symbol"),
+                                 body.get("side"), body.get("pnl"),
+                                 account=self.account)
+            elif re.fullmatch(r"/api/trade/\d+/delete", path):
+                store.delete_trade(int(path.split("/")[3]), account=self.account)
+            elif path == "/api/override":
+                state = store.live_state(day, self.account)
+                store.record_override(day, body.get("reason", ""),
+                                      state.total_pnl, account=self.account)
+            elif path == "/api/settings":
+                for key, value in body.get("values", {}).items():
+                    settings.set_value(key, value, self.account)
+                return self._json(200, {"values": settings.all_values(self.account)})
+            elif path == "/api/layout":
+                self._save_layout(body)
+                return self._json(200, {"ok": True})
+            elif path == "/api/account":
+                Handler.account = body.get("account")
+                db.set_active_account(Handler.account)
+                return self._json(200, {"account": Handler.account})
+            elif path == "/api/sync":
+                return self._error(501, "run `j sync` in the terminal for now")
+            else:
+                return self._error(404, "not found")
+        except store.SyncedTradeError as exc:
+            return self._error(409, str(exc))
+        except (ValueError, KeyError) as exc:
+            return self._error(400, str(exc))
+        except Exception as exc:
+            return self._server_error(exc)
+
+        state = store.live_state(day, self.account)
+        return self._json(200, {"state": vars(state),
+                                "trades": store.day_trades(day, self.account)})
+
+    def _save_layout(self, body):
+        with db.connect(self.account) as conn:
+            for i, panel in enumerate(body.get("panels", [])):
+                conn.execute(
+                    "INSERT INTO dash_layout (view, panel, visible, sort_order) "
+                    "VALUES (?,?,?,?) ON CONFLICT(view, panel) DO UPDATE SET "
+                    "visible=excluded.visible, sort_order=excluded.sort_order",
+                    (body["view"], panel["panel"], int(panel["visible"]), i),
+                )
+
+
+def make_server(account, port):
+    enforce_token_permissions()
+    Handler.account = account
+    return HTTPServer(("127.0.0.1", port), Handler)
