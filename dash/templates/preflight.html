@@ -1,1 +1,81 @@
-<html><head><title>preflight</title></head><body><script id="data" type="application/json">{{DATA}}</script><meta name="csrf" content="{{CSRF}}"></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Preflight — trading journal</title>
+  <link rel="stylesheet" href="/static/dash.css">
+  <meta name="csrf" content="{{CSRF}}">
+</head>
+<body>
+  <header class="top">
+    <strong>journal</strong>
+    <nav><a data-nav="/" class="on">preflight</a><a data-nav="/live">live</a>
+         <a data-nav="/review">review</a><a data-nav="/settings">settings</a></nav>
+    <span id="acct" class="num"></span>
+  </header>
+  <div id="unreconciled" class="banner hidden">
+    This account has never been reconciled against the broker. Numbers are unverified.
+  </div>
+  <main>
+    <section class="panel" id="risk_budget"><h2>risk budget</h2>
+      <table>
+        <tr><td>buying power</td><td class="num" id="rb-bp"></td></tr>
+        <tr><td>risk per trade</td><td class="num" id="rb-rpt"></td></tr>
+        <tr><td>contract size</td><td class="num" id="rb-cs"></td></tr>
+        <tr><td>max concurrent</td><td class="num" id="rb-mc"></td></tr>
+      </table>
+    </section>
+    <section class="panel" id="week"><h2>this week</h2>
+      <div class="big num" id="week-pnl"></div>
+      <p>target <span class="num" id="week-target"></span> &middot;
+         <span class="num" id="week-days-left"></span> days left</p>
+    </section>
+    <section class="panel" id="month"><h2>this month</h2>
+      <div class="big num" id="month-pnl"></div>
+      <p>target <span class="num" id="month-target"></span></p>
+    </section>
+    <section class="panel" id="patterns"><h2>patterns</h2>
+      <ul id="patterns-list"></ul>
+    </section>
+    <section class="panel" id="overrides"><h2>overrides (30d)</h2>
+      <p><span class="num" id="ov-count"></span> overrides &middot;
+         avg session <span class="num" id="ov-avg"></span></p>
+    </section>
+  </main>
+  <script id="data" type="application/json">{{DATA}}</script>
+  <script src="/static/dash.js"></script>
+  <script>
+    document.querySelector('#unreconciled').classList.toggle('hidden', !!DASH.DATA.header.reconciled_through);
+    const d = DASH.DATA;
+
+    // risk_per_trade and contract_size are (low, high) ranges, not scalars.
+    const range = v => Array.isArray(v) ? DASH.money(v[0]) + ' – ' + DASH.money(v[1])
+                                         : DASH.money(v);
+
+    document.querySelector('#rb-bp').textContent = DASH.money(d.risk_budget.buying_power);
+    document.querySelector('#rb-rpt').textContent = range(d.risk_budget.risk_per_trade);
+    document.querySelector('#rb-cs').textContent = range(d.risk_budget.contract_size);
+    document.querySelector('#rb-mc').textContent = d.risk_budget.max_concurrent;
+
+    const weekEl = document.querySelector('#week-pnl');
+    weekEl.textContent = DASH.money(d.week.pnl);
+    weekEl.className = 'big num ' + DASH.cls(d.week.pnl);
+    document.querySelector('#week-target').textContent = DASH.money(d.week.target);
+    document.querySelector('#week-days-left').textContent = d.week.days_left;
+
+    const monthEl = document.querySelector('#month-pnl');
+    monthEl.textContent = DASH.money(d.month.pnl);
+    monthEl.className = 'big num ' + DASH.cls(d.month.pnl);
+    document.querySelector('#month-target').textContent = DASH.money(d.month.target);
+
+    const list = document.querySelector('#patterns-list');
+    d.patterns.forEach(p => {
+      const li = document.createElement('li');
+      li.textContent = p;
+      list.appendChild(li);
+    });
+
+    document.querySelector('#ov-count').textContent = d.overrides.count;
+    document.querySelector('#ov-avg').textContent = DASH.money(d.overrides.avg_session_pnl);
+  </script>
+</body>
+</html>

@@ -1,1 +1,81 @@
-<html><head><title>live</title></head><body><script id="data" type="application/json">{{DATA}}</script><meta name="csrf" content="{{CSRF}}"></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Live — trading journal</title>
+  <link rel="stylesheet" href="/static/dash.css">
+  <meta name="csrf" content="{{CSRF}}">
+</head>
+<body>
+  <header class="top">
+    <strong>journal</strong>
+    <nav><a data-nav="/">preflight</a><a data-nav="/live" class="on">live</a>
+         <a data-nav="/review">review</a><a data-nav="/settings">settings</a></nav>
+    <span id="acct" class="num"></span>
+  </header>
+  <div id="unreconciled" class="banner hidden">
+    This account has never been reconciled against the broker. Numbers are unverified.
+  </div>
+  <div id="advisory" class="banner hidden"></div>
+  <main data-locked="0">
+    <section class="panel" id="pnl"><h2>day P&amp;L</h2><div class="big num"></div></section>
+    <section class="panel" id="counter"><h2>decisions</h2><div class="big num"></div></section>
+    <section class="panel" id="streak"><h2>losing streak</h2><div class="big num"></div>
+      <div id="stepaway" class="num hidden"></div></section>
+    <section class="panel" id="entry"><h2>quick entry</h2>
+      <form id="quick">
+        <input name="symbol" placeholder="SPY" maxlength="8" required>
+        <select name="side"><option value="call">call</option><option value="put">put</option></select>
+        <input name="pnl" type="number" step="0.01" placeholder="-25" required>
+        <button type="submit">log</button>
+      </form>
+    </section>
+    <section class="panel hidden" id="lockout"><h2>locked — <span id="lock-rule"></span></h2>
+      <p>Day P&amp;L reached the hard stop.</p>
+      <textarea id="reason" rows="3" placeholder="why are you overriding?"></textarea>
+      <button class="danger" id="override">override anyway</button>
+    </section>
+    <section class="panel" id="trades"><h2>today</h2>
+      <table><thead><tr><th>#</th><th>sym</th><th>side</th><th>P&amp;L</th><th></th></tr></thead>
+      <tbody></tbody></table></section>
+  </main>
+  <script id="data" type="application/json">{{DATA}}</script>
+  <script src="/static/dash.js"></script>
+  <script>
+    document.querySelector('#unreconciled').classList.toggle('hidden', !!DASH.DATA.header.reconciled_through);
+    DASH.renderLive(DASH.DATA);
+    document.querySelector('#quick').addEventListener('submit', async e => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      try {
+        const r = await DASH.post('/api/trade', {
+          symbol: f.get('symbol'), side: f.get('side'), pnl: parseFloat(f.get('pnl'))
+        });
+        DASH.renderLive(r);
+        e.target.reset();
+        if (r.state.advisories.includes('consec_losses')) DASH.startStepAway(900);
+      } catch (err) { alert(err.message); }
+    });
+    document.querySelector('#override').addEventListener('click', async () => {
+      const reason = document.querySelector('#reason').value.trim();
+      if (!reason) { alert('type a reason — it goes in your review'); return; }
+      DASH.renderLive(await DASH.post('/api/override', {reason}));
+    });
+    document.querySelector('#trades').addEventListener('click', async e => {
+      const del = e.target.dataset.del;
+      if (del) { DASH.renderLive(await DASH.post(`/api/trade/${del}/delete`, {})); return; }
+      const edit = e.target.dataset.edit;
+      if (!edit) return;
+      const row = e.target.closest('tr');
+      const t = DASH.DATA.trades.find(x => String(x.id) === edit)
+             || {symbol: row.children[1].textContent, side: row.children[2].textContent};
+      const pnl = prompt('new P&L for ' + t.symbol, '');
+      if (pnl === null) return;
+      try {
+        DASH.renderLive(await DASH.post(`/api/trade/${edit}`, {
+          symbol: t.symbol, side: t.side, pnl: parseFloat(pnl)
+        }));
+      } catch (err) { alert(err.message); }
+    });
+  </script>
+</body>
+</html>

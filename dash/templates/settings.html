@@ -1,1 +1,92 @@
-<html><head><title>settings</title></head><body><script id="data" type="application/json">{{DATA}}</script><meta name="csrf" content="{{CSRF}}"></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Settings — trading journal</title>
+  <link rel="stylesheet" href="/static/dash.css">
+  <meta name="csrf" content="{{CSRF}}">
+</head>
+<body>
+  <header class="top">
+    <strong>journal</strong>
+    <nav><a data-nav="/">preflight</a><a data-nav="/live">live</a>
+         <a data-nav="/review">review</a><a data-nav="/settings" class="on">settings</a></nav>
+    <span id="acct" class="num"></span>
+  </header>
+  <div id="unreconciled" class="banner hidden">
+    This account has never been reconciled against the broker. Numbers are unverified.
+  </div>
+  <main>
+    <section class="panel" id="rules"><h2>rules</h2>
+      <form id="rules-form"></form>
+      <button type="submit" form="rules-form">save</button>
+    </section>
+    <section class="panel" id="accounts"><h2>accounts</h2>
+      <form id="accounts-form"></form>
+    </section>
+    <section class="panel" id="data-tab"><h2>data</h2>
+      <p>reconciled through: <span class="num" id="reconciled-through"></span></p>
+      <button id="sync">sync now</button>
+    </section>
+  </main>
+  <script id="data" type="application/json">{{DATA}}</script>
+  <script src="/static/dash.js"></script>
+  <script>
+    document.querySelector('#unreconciled').classList.toggle('hidden', !!DASH.DATA.header.reconciled_through);
+    const d = DASH.DATA;
+
+    const rulesForm = document.querySelector('#rules-form');
+    Object.keys(d.defaults).forEach(key => {
+      const wrap = document.createElement('label');
+      wrap.style.display = 'block';
+      wrap.style.margin = '.5rem 0';
+      const span = document.createElement('span');
+      span.textContent = key + (d.overrides[key] ? ' (changed ' + d.overrides[key] + ')' : '');
+      const input = document.createElement('input');
+      input.name = key;
+      input.value = d.values[key] === null || d.values[key] === undefined ? '' : d.values[key];
+      input.placeholder = d.defaults[key] === null ? 'unset' : String(d.defaults[key]);
+      wrap.appendChild(span);
+      wrap.appendChild(document.createElement('br'));
+      wrap.appendChild(input);
+      rulesForm.appendChild(wrap);
+    });
+    rulesForm.addEventListener('submit', async e => {
+      e.preventDefault();
+      const values = {};
+      new FormData(rulesForm).forEach((v, k) => { values[k] = v === '' ? null : v; });
+      try {
+        await DASH.post('/api/settings', {values});
+        alert('saved');
+      } catch (err) { alert(err.message); }
+    });
+
+    const acctForm = document.querySelector('#accounts-form');
+    d.header.accounts.forEach(acc => {
+      const label = document.createElement('label');
+      label.style.display = 'block';
+      const radio = document.createElement('input');
+      radio.type = 'radio';
+      radio.name = 'account';
+      radio.value = acc.number;
+      radio.checked = acc.number === d.header.account;
+      label.appendChild(radio);
+      label.appendChild(document.createTextNode(' ' + acc.nickname));
+      acctForm.appendChild(label);
+    });
+    acctForm.addEventListener('change', async e => {
+      try {
+        await DASH.post('/api/account', {account: e.target.value});
+        location.reload();
+      } catch (err) { alert(err.message); }
+    });
+
+    document.querySelector('#reconciled-through').textContent =
+      d.header.reconciled_through || 'never';
+    document.querySelector('#sync').addEventListener('click', async () => {
+      try {
+        await DASH.post('/api/sync', {});
+      } catch (err) { alert(err.message); }
+    });
+  </script>
+</body>
+</html>

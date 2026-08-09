@@ -1,1 +1,141 @@
-<html><head><title>review</title></head><body><script id="data" type="application/json">{{DATA}}</script><meta name="csrf" content="{{CSRF}}"></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Review — trading journal</title>
+  <link rel="stylesheet" href="/static/dash.css">
+  <meta name="csrf" content="{{CSRF}}">
+</head>
+<body>
+  <header class="top">
+    <strong>journal</strong>
+    <nav><a data-nav="/">preflight</a><a data-nav="/live">live</a>
+         <a data-nav="/review" class="on">review</a><a data-nav="/settings">settings</a></nav>
+    <span id="acct" class="num"></span>
+  </header>
+  <div id="unreconciled" class="banner hidden">
+    This account has never been reconciled against the broker. Numbers are unverified.
+  </div>
+  <main>
+    <section class="panel" id="verdict"><h2>verdict</h2>
+      <table>
+        <tr><td>win rate</td><td class="num" id="v-wr"></td></tr>
+        <tr><td>payoff</td><td class="num" id="v-payoff"></td></tr>
+        <tr><td>edge</td><td class="num" id="v-edge"></td></tr>
+        <tr><td>p(edge&gt;0)</td><td class="num" id="v-pedge"></td></tr>
+      </table>
+    </section>
+    <section class="panel" id="calendar"><h2>calendar</h2>
+      <div class="cal" id="cal-grid"></div>
+    </section>
+    <section class="panel" id="tilt"><h2>tilt</h2>
+      <table>
+        <tr><td>runs (expected)</td><td class="num" id="t-runs"></td></tr>
+        <tr><td>z / p</td><td class="num" id="t-zp"></td></tr>
+        <tr><td>win rate after win</td><td class="num" id="t-after-win"></td></tr>
+        <tr><td>win rate after loss</td><td class="num" id="t-after-loss"></td></tr>
+      </table>
+    </section>
+    <section class="panel" id="stop_sim"><h2>stop simulation</h2>
+      <table><thead><tr><th>cap</th><th>total</th><th>delta</th></tr></thead>
+      <tbody id="stop-sim-body"></tbody></table>
+    </section>
+    <section class="panel" id="by_decision"><h2>by decision #</h2>
+      <table><thead><tr><th>seq</th><th>win rate</th><th>n</th><th>exp</th></tr></thead>
+      <tbody id="by-decision-body"></tbody></table>
+    </section>
+    <section class="panel" id="by_symbol"><h2>by symbol</h2>
+      <table><thead><tr><th>sym</th><th>win rate</th><th>n</th><th>exp</th></tr></thead>
+      <tbody id="by-symbol-body"></tbody></table>
+    </section>
+    <section class="panel" id="session_strip"><h2>today's trades</h2>
+      <table><thead><tr><th>#</th><th>sym</th><th>side</th><th>P&amp;L</th></tr></thead>
+      <tbody id="session-strip-body"></tbody></table>
+    </section>
+  </main>
+  <script id="data" type="application/json">{{DATA}}</script>
+  <script src="/static/dash.js"></script>
+  <script>
+    document.querySelector('#unreconciled').classList.toggle('hidden', !!DASH.DATA.header.reconciled_through);
+    const d = DASH.DATA;
+    const r = d.report;
+
+    document.querySelector('#v-wr').textContent = DASH.pct(r.baseline.win_rate);
+    document.querySelector('#v-payoff').textContent = r.baseline.payoff.toFixed(2);
+    document.querySelector('#v-edge').textContent = r.baseline.edge_pp.toFixed(1) + 'pp';
+    document.querySelector('#v-pedge').textContent = DASH.pct(r.baseline.p_edge_pos);
+
+    const cal = document.querySelector('#cal-grid');
+    d.daily.forEach(day => {
+      const cell = document.createElement('div');
+      cell.className = 'day ' + DASH.cls(day.pnl);
+      cell.textContent = day.date.slice(5) + ' ' + DASH.money(day.pnl);
+      cal.appendChild(cell);
+    });
+
+    document.querySelector('#t-runs').textContent =
+      r.tilt.runs + ' (' + r.tilt.expected_runs.toFixed(1) + ')';
+    document.querySelector('#t-zp').textContent =
+      r.tilt.z.toFixed(2) + ' / ' + r.tilt.p.toFixed(3);
+    document.querySelector('#t-after-win').textContent =
+      DASH.pct(r.tilt.after_win[0]) + ' (n=' + r.tilt.after_win[1] + ')';
+    document.querySelector('#t-after-loss').textContent =
+      DASH.pct(r.tilt.after_loss[0]) + ' (n=' + r.tilt.after_loss[1] + ')';
+
+    const stopBody = document.querySelector('#stop-sim-body');
+    r.loss_cap.sims.forEach(s => {
+      const tr = document.createElement('tr');
+      const capTd = document.createElement('td');
+      capTd.className = 'num';
+      capTd.textContent = '$' + s.cap;
+      tr.appendChild(capTd);
+      [['total', s.total], ['delta', s.delta]].forEach(([key, v]) => {
+        const td = document.createElement('td');
+        td.className = 'num ' + DASH.cls(v);
+        td.textContent = DASH.money(v);
+        tr.appendChild(td);
+      });
+      stopBody.appendChild(tr);
+    });
+
+    const decBody = document.querySelector('#by-decision-body');
+    r.sequence.forEach(b => {
+      const tr = document.createElement('tr');
+      [b.label, DASH.pct(b.win_rate), b.n, DASH.money(b.exp)].forEach((v, i) => {
+        const td = document.createElement('td');
+        td.className = i === 3 ? 'num ' + DASH.cls(b.exp) : 'num';
+        td.textContent = v;
+        tr.appendChild(td);
+      });
+      decBody.appendChild(tr);
+    });
+
+    const symBody = document.querySelector('#by-symbol-body');
+    r.symbols.forEach(row => {
+      const tr = document.createElement('tr');
+      [row.symbol, DASH.pct(row.win_rate), row.n, DASH.money(row.exp)].forEach((v, i) => {
+        const td = document.createElement('td');
+        td.className = i === 3 ? 'num ' + DASH.cls(row.exp) : 'num';
+        td.textContent = v;
+        tr.appendChild(td);
+      });
+      symBody.appendChild(tr);
+    });
+
+    const stripBody = document.querySelector('#session-strip-body');
+    d.session_strip.forEach((t, i) => {
+      const tr = document.createElement('tr');
+      if (t.synced) tr.className = 'synced';
+      [i + 1, t.symbol, t.side].forEach(v => {
+        const td = document.createElement('td');
+        td.textContent = v;
+        tr.appendChild(td);
+      });
+      const pnlTd = document.createElement('td');
+      pnlTd.className = 'num ' + DASH.cls(t.pnl);
+      pnlTd.textContent = DASH.money(t.pnl);
+      tr.appendChild(pnlTd);
+      stripBody.appendChild(tr);
+    });
+  </script>
+</body>
+</html>

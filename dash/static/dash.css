@@ -1,1 +1,63 @@
-/* placeholder */
+/* Design tokens copied verbatim from reports/build_risk_card.py so the
+   printable risk card and this dashboard share one palette. The report
+   builders (build_risk_card.py, build_edge_report.py) emit standalone HTML
+   files with no server behind them — they cannot link this stylesheet, so
+   the tokens are duplicated instead of shared. If you change a value here,
+   mirror the change in reports/build_risk_card.py, and vice versa. */
+:root {
+  --bg:#F4F7F5; --surf:#FFFFFF; --line:#DDE5E1; --ink:#12211D; --ink2:#3E524C;
+  --mut:#6B7F79; --gain:#00A184; --loss:#C93B22; --ref:#6E6AD6; --zero:#E6ECE9;
+  --warn:#B0821F;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;
+  --sans:system-ui,-apple-system,"Segoe UI",sans-serif;
+}
+@media (prefers-color-scheme:dark) { :root {
+  --bg:#0D1412; --surf:#141D1A; --line:#243330; --ink:#E6EFEB; --ink2:#B4C6C0;
+  --mut:#7E938C; --zero:#1B2724;
+}}
+
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font-family:var(--sans); }
+header.top { display:flex; gap:1rem; align-items:center; padding:.75rem 1.25rem;
+  border-bottom:1px solid var(--line); background:var(--surf); }
+header.top nav a { color:var(--ink2); text-decoration:none; margin-right:1rem; cursor:pointer; }
+header.top nav a.on { color:var(--ink); font-weight:600; }
+.banner { padding:.5rem 1.25rem; background:var(--warn); color:#fff; font-size:.85rem; }
+main { padding:1.25rem; display:grid; gap:1rem;
+  grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); }
+.panel { background:var(--surf); border:1px solid var(--line);
+  border-radius:10px; padding:1rem; }
+.panel h2 { margin:0 0 .5rem; font-size:.7rem; letter-spacing:.08em;
+  text-transform:uppercase; color:var(--mut); font-weight:600; }
+.num { font-family:var(--mono); font-variant-numeric:tabular-nums; }
+.big { font-size:2.5rem; font-weight:700; }
+.gain { color:var(--gain); } .loss { color:var(--loss); }
+.state-ok    { border-color:var(--line); }
+.state-warn  { border-color:var(--warn); box-shadow:0 0 0 2px var(--warn) inset; }
+.state-lock  { border-color:var(--loss); box-shadow:0 0 0 3px var(--loss) inset; }
+table { width:100%; border-collapse:collapse; font-family:var(--mono); font-size:.85rem; }
+td, th { padding:.35rem .5rem; border-bottom:1px solid var(--line); text-align:left; }
+tr.synced td { color:var(--mut); }
+button { font:inherit; padding:.45rem .8rem; border-radius:6px;
+  border:1px solid var(--line); background:var(--surf); color:var(--ink); cursor:pointer; }
+button.danger { border-color:var(--loss); color:var(--loss); }
+input, select, textarea { font:inherit; padding:.4rem; border-radius:6px;
+  border:1px solid var(--line); background:var(--bg); color:var(--ink); }
+.hidden { display:none; }
+
+/* live view — day P&L must be legible at a glance under stress. */
+#pnl .big { font-size:3.5rem; }
+main[data-locked="1"] { position: relative; }
+main[data-locked="1"]::before {
+  content: "LOCKED"; position: fixed; top: .5rem; right: 1.25rem;
+  background: var(--loss); color: #fff; font-weight: 700; letter-spacing: .05em;
+  padding: .35rem .75rem; border-radius: 6px; font-size: .8rem; z-index: 10;
+}
+#lockout { border-color: var(--loss); box-shadow: 0 0 0 3px var(--loss) inset; }
+#advisory { background: var(--warn); }
+#stepaway { font-weight: 600; }
+
+/* calendar grid for the review view */
+.cal { display:grid; grid-template-columns:repeat(7,1fr); gap:.25rem; }
+.cal .day { padding:.4rem; border-radius:6px; background:var(--zero);
+  font-family:var(--mono); font-size:.75rem; text-align:center; }
