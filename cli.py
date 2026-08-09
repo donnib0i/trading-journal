@@ -19,11 +19,14 @@ Commands:
 
 import sys
 import os
+import webbrowser
 from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 
 import click
+
+from .dash import server as dash_server
 
 # ── Rich setup ────────────────────────────────────────────────────────────────
 try:
@@ -1025,6 +1028,38 @@ def sync_all():
     """Alias for `sync` — full verified import of a chosen account."""
     ctx = click.get_current_context()
     ctx.invoke(sync)
+
+
+@cli.command()
+@click.option("--port", "-P", default=8765, help="Port on 127.0.0.1 (default 8765)")
+@click.option("--no-open", "no_open", is_flag=True, default=False,
+              help="Don't open a browser")
+def dash(port, no_open):
+    """Open the visual dashboard — preflight, live and review."""
+    account = db.get_active_account()
+    try:
+        dash_server.enforce_token_permissions()
+    except PermissionError as exc:
+        p("Refusing to start: cannot secure ~/.tokens", "red")
+        p(str(exc), "dim")
+        return
+
+    chosen = dash_server.free_port(port)
+    if chosen != port:
+        p(f"Port {port} busy — using {chosen}", "yellow")
+    httpd = dash_server.make_server(account, chosen)
+    url = f"http://127.0.0.1:{chosen}"
+
+    p(f"Dashboard on {url}  (loopback only — not reachable from your network)", "green")
+    p("Ctrl-C to stop.", "dim")
+    if not no_open:
+        webbrowser.open(url)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        p("\nStopped.", "dim")
+    finally:
+        httpd.server_close()
 
 
 @cli.command()
