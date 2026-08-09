@@ -62,7 +62,7 @@ def preflight(account=None, day=None):
         },
         "week": {"pnl": round(week_pnl, 2), "target": vals["WEEKLY_TARGET"],
                  "start": ws,
-                 "days_left": 4 - date.fromisoformat(day).weekday()},
+                 "days_left": max(0, 4 - date.fromisoformat(day).weekday())},
         "month": {"pnl": round(month_pnl, 2), "target": vals["MONTHLY_TARGET"]},
         "patterns": warnings,
         "overrides": store.override_history(30, account),

@@ -82,3 +82,15 @@ def test_quant_is_account_scoped_without_touching_the_global(acct):
 def test_review_uses_the_named_account(acct):
     v = views.review(account=acct, day="2026-08-10")
     assert v["report"]["baseline"]["n"] == 2
+
+
+@pytest.mark.parametrize("day,expected", [
+    ("2026-08-03", 4),   # Monday
+    ("2026-08-06", 1),   # Thursday
+    ("2026-08-07", 0),   # Friday
+    ("2026-08-08", 0),   # Saturday — no trading days left, never negative
+    ("2026-08-09", 0),   # Sunday
+])
+def test_days_left_never_goes_negative(acct, day, expected):
+    v = views.preflight(account=acct, day=day)
+    assert v["week"]["days_left"] == expected
