@@ -3,6 +3,7 @@
   <meta charset="utf-8">
   <title>Review — trading journal</title>
   <link rel="stylesheet" href="/static/dash.css">
+  {{PANEL_STYLE}}
   <meta name="csrf" content="{{CSRF}}">
 </head>
 <body>
@@ -61,7 +62,6 @@
     document.querySelector('#unreconciled').classList.toggle('hidden', !!DASH.DATA.header.reconciled_through);
     const d = DASH.DATA;
     const r = d.report;
-    DASH.applyLayout(document.querySelector('main'), d.layout);
 
     document.querySelector('#v-wr').textContent = DASH.pct(r.baseline.win_rate);
     document.querySelector('#v-payoff').textContent = r.baseline.payoff.toFixed(2);

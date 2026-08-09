@@ -3,6 +3,7 @@
   <meta charset="utf-8">
   <title>Preflight — trading journal</title>
   <link rel="stylesheet" href="/static/dash.css">
+  {{PANEL_STYLE}}
   <meta name="csrf" content="{{CSRF}}">
 </head>
 <body>
@@ -46,7 +47,6 @@
   <script>
     document.querySelector('#unreconciled').classList.toggle('hidden', !!DASH.DATA.header.reconciled_through);
     const d = DASH.DATA;
-    DASH.applyLayout(document.querySelector('main'), d.layout);
 
     // risk_per_trade and contract_size are (low, high) ranges, not scalars.
     const range = v => Array.isArray(v) ? DASH.money(v[0]) + ' – ' + DASH.money(v[1])

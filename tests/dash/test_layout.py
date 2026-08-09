@@ -1,7 +1,7 @@
 import pytest
 
 from journal import db
-from journal.dash import views
+from journal.dash import server, views
 
 
 @pytest.fixture
@@ -51,3 +51,29 @@ def test_unknown_view_raises(acct):
 def test_every_view_model_carries_its_layout(acct, view):
     v = getattr(views, view)(account=acct, day="2026-08-10")
     assert [p["panel"] for p in v["layout"]] == views.PANELS[view]
+
+
+def test_hidden_panel_is_hidden_in_the_served_html(acct):
+    """Layout must arrive as CSS, not be patched in by JS after paint."""
+    with db.connect(acct) as conn:
+        conn.execute("INSERT INTO dash_layout (view, panel, visible, sort_order) "
+                     "VALUES ('live','streak',0,0)")
+    html = server._render("live.html", views.live(acct))
+    assert "#streak{display:none}" in html.replace(" ", "")
+    assert "#pnl{display:none}" not in html.replace(" ", "")
+
+
+def test_lockout_is_never_a_configurable_panel():
+    """Hiding the lockout would let the trader switch off the hard stop —
+    the only rule the full-history simulation supports."""
+    for view, panels in views.PANELS.items():
+        assert "lockout" not in panels, f"{view} exposes the lockout panel"
+
+
+def test_lockout_survives_a_layout_row_that_tries_to_hide_it(acct):
+    with db.connect(acct) as conn:
+        conn.execute("INSERT INTO dash_layout (view, panel, visible, sort_order) "
+                     "VALUES ('live','lockout',0,0)")
+    assert "lockout" not in [p["panel"] for p in views.layout("live", acct)]
+    html = server._render("live.html", views.live(acct))
+    assert "#lockout{display:none}" not in html.replace(" ", "")

@@ -67,21 +67,4 @@ function startStepAway(seconds) {
   const id = setInterval(tick, 1000);
 }
 
-// Applies a `layout` list (from views.layout(), shape [{panel, visible}])
-// to the panel <section> elements inside `main`. Hides panels marked
-// invisible and re-orders the rest to match the list. Panels not present
-// in the layout (e.g. #lockout on the live view, which is intentionally
-// never hideable) are left exactly where they are — untouched, unmoved.
-function applyLayout(main, layout) {
-  if (!layout) return;
-  layout.forEach(p => {
-    const el = main.querySelector('#' + p.panel);
-    if (el) el.classList.toggle('hidden', !p.visible);
-  });
-  layout.forEach(p => {
-    const el = main.querySelector('#' + p.panel);
-    if (el) main.appendChild(el);
-  });
-}
-
-window.DASH = {post, renderLive, startStepAway, applyLayout, DATA, money, cls, pct};
+window.DASH = {post, renderLive, startStepAway, DATA, money, cls, pct};

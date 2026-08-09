@@ -51,6 +51,17 @@ def free_port(start: int) -> int:
     raise RuntimeError("no free port in range")
 
 
+def _panel_style(view, account):
+    """Visibility and order as CSS, so the browser applies layout before first
+    paint. Applying it from JS after load flashes hidden panels into view."""
+    rules = []
+    for i, p in enumerate(views.layout(view, account)):
+        if not p["visible"]:
+            rules.append(f'#{p["panel"]}{{display:none}}')
+        rules.append(f'#{p["panel"]}{{order:{i}}}')
+    return "<style>" + "".join(rules) + "</style>"
+
+
 def _render(name, ctx):
     """Minimal templating: replace {{key}} with the JSON-encoded value.
 
@@ -73,13 +84,19 @@ def _render(name, ctx):
             .replace("<", "\\u003c")
             .replace(" ", "\\u2028")
             .replace(" ", "\\u2029"))
-    # {{DATA}} must be substituted before {{CSRF}}. If a stored value ever
-    # contained the literal text "{{CSRF}}", substituting CSRF first would
-    # plant the real token inside the JSON blob, then get serialized right
-    # back out to any viewer who can read that value — a live exfiltration
-    # path. Doing DATA first means the CSRF replacement only ever touches the
-    # one placeholder written into the template file, not user/broker data.
+    # view/panel ids come from views.PANELS, a fixed code constant — no
+    # user data reaches this string, so there is nothing to escape here.
+    view = name.rsplit(".", 1)[0]
+    panel_style = _panel_style(view, ctx.get("account")) if view in views.PANELS else ""
+    # {{DATA}} must be substituted before {{CSRF}} (and {{PANEL_STYLE}}, for
+    # the same reason). If a stored value ever contained the literal text
+    # "{{CSRF}}", substituting CSRF first would plant the real token inside
+    # the JSON blob, then get serialized right back out to any viewer who
+    # can read that value — a live exfiltration path. Doing DATA first means
+    # later replacements only ever touch the placeholders written into the
+    # template file, not user/broker data.
     return html.replace("{{DATA}}", blob) \
+               .replace("{{PANEL_STYLE}}", panel_style) \
                .replace("{{CSRF}}", CSRF_TOKEN)
 
 
