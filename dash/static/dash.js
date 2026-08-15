@@ -19,6 +19,20 @@ async function post(path, payload) {
 const money = n => (n < 0 ? '-' : '+') + '$' + Math.abs(n).toFixed(2);
 const cls = n => (n < 0 ? 'loss' : 'gain');
 const pct = n => (n * 100).toFixed(1) + '%';
+const dollars = n => '$' + Math.abs(n).toFixed(2);
+
+// Presentation only: cap_warnings already tells us which trade(s) breached
+// the per-trade cap and by how much. This just turns that list into English
+// and pulls the threshold from DATA.markers.cap — never a hardcoded -50.
+function capSummaryText(warnings, cap) {
+  const capAmt = dollars(cap);
+  if (warnings.length === 1) {
+    const w = warnings[0];
+    return `Trade #${w.index + 1} lost ${dollars(w.pnl)} — past your ${capAmt} cap.`;
+  }
+  const parts = warnings.map(w => `#${w.index + 1} (${dollars(w.pnl)})`).join(', ');
+  return `${warnings.length} trades lost more than your ${capAmt} cap: ${parts}.`;
+}
 
 function renderLive(data) {
   const s = data.state;
@@ -40,14 +54,30 @@ function renderLive(data) {
   }[a] || a)).join('  ·  ');
   advisory.classList.toggle('hidden', s.advisories.length === 0);
 
+  // Cap threshold always comes from the page's original view model (DATA),
+  // not from `data`, because /api/trade and friends echo back only
+  // {state, trades} — no markers. DATA.markers.cap is set once at load and
+  // never changes for this page.
+  const capWarnings = s.cap_warnings || [];
+  const capNote = document.querySelector('#cap-note');
+  capNote.textContent = capWarnings.length
+    ? capSummaryText(capWarnings, DATA.markers.cap) : '';
+  capNote.classList.toggle('hidden', capWarnings.length === 0);
+  const capRows = new Map(capWarnings.map(w => [w.index, w.pnl]));
+
   const tbody = document.querySelector('#trades tbody');
   tbody.innerHTML = '';
   data.trades.forEach((t, i) => {
     const tr = document.createElement('tr');
-    if (t.synced) tr.className = 'synced';
+    const rowClasses = [];
+    if (t.synced) rowClasses.push('synced');
+    if (capRows.has(i)) rowClasses.push('over-cap');
+    if (rowClasses.length) tr.className = rowClasses.join(' ');
+    const chip = capRows.has(i)
+      ? ' <span class="chip cap" title="past the per-trade cap">over cap</span>' : '';
     tr.innerHTML = `<td>${i + 1}</td><td>${t.symbol}</td><td>${t.side}</td>` +
-      `<td class="${cls(t.pnl)}">${money(t.pnl)}</td>` +
-      `<td>${t.synced ? 'synced' : '<button data-edit="' + t.id + '">edit</button>' +
+      `<td class="${cls(t.pnl)}">${money(t.pnl)}${chip}</td>` +
+      `<td class="actions">${t.synced ? 'synced' : '<button data-edit="' + t.id + '">edit</button>' +
         '<button class="danger" data-del="' + t.id + '">×</button>'}</td>`;
     tbody.appendChild(tr);
   });

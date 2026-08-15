@@ -23,6 +23,18 @@ header.top { display:flex; gap:1rem; align-items:center; padding:.75rem 1.25rem;
 header.top nav a { color:var(--ink2); text-decoration:none; margin-right:1rem; }
 header.top nav a.on { color:var(--ink); font-weight:600; }
 .banner { padding:.5rem 1.25rem; background:var(--warn); color:#fff; font-size:.85rem; }
+/* Quiet strip for passive, data-provenance notices (e.g. "never
+   reconciled") — must not compete visually with a live behavioural
+   advisory or the hard-stop lock. Thin border, muted text, no fill. */
+.banner.quiet { background:var(--zero); color:var(--ink2);
+  border-left:3px solid var(--warn); padding:.4rem 1.25rem; font-size:.8rem; }
+/* Cap-breach summary: a fact about one trade that already happened — the
+   lightest of the three risk messages (cap breach < advisory < lock).
+   Same quiet strip language as the reconciliation notice, but keyed to
+   --loss so it still reads as loss-related, never mistaken for the amber
+   advisory or the solid red lock. */
+.note { padding:.4rem 1.25rem; font-size:.8rem; background:var(--zero);
+  color:var(--ink2); border-left:3px solid var(--loss); }
 main { padding:1.25rem; display:grid; gap:1rem;
   grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); }
 .panel { background:var(--surf); border:1px solid var(--line);
@@ -38,6 +50,14 @@ main { padding:1.25rem; display:grid; gap:1rem;
 table { width:100%; border-collapse:collapse; font-family:var(--mono); font-size:.85rem; }
 td, th { padding:.35rem .5rem; border-bottom:1px solid var(--line); text-align:left; }
 tr.synced td { color:var(--mut); }
+/* Per-trade cap breach: a fact about a single row, not a gate. A thin
+   accent on the row plus a small outlined chip — deliberately far short of
+   the lock's filled, inset treatment so a breach never trains the trader
+   to tune out a "red block" the way the lock's does. */
+tr.over-cap td:first-child { box-shadow: inset 3px 0 0 var(--loss); }
+.chip { display:inline-block; margin-left:.4rem; padding:.05rem .4rem;
+  border-radius:4px; font-size:.7rem; font-weight:600; line-height:1.4; }
+.chip.cap { border:1px solid var(--loss); color:var(--loss); background:transparent; }
 button { font:inherit; padding:.45rem .8rem; border-radius:6px;
   border:1px solid var(--line); background:var(--surf); color:var(--ink); cursor:pointer; }
 button.danger { border-color:var(--loss); color:var(--loss); }
@@ -57,7 +77,20 @@ main[data-locked="1"]::before {
 #advisory { background: var(--warn); }
 #stepaway { font-weight: 600; }
 
-/* calendar grid for the review view */
-.cal { display:grid; grid-template-columns:repeat(7,1fr); gap:.25rem; }
+/* live view — panel-specific grid rules only. These set grid-column, never
+   `order` or `display` — the server-rendered {{PANEL_STYLE}} block owns
+   those two properties for hide/reorder, and must keep taking effect. */
+#trades, #lockout { grid-column: 1 / -1; }
+#trades { overflow-x: auto; }
+#entry { grid-column: span 2; }
+#trades td.actions { white-space: nowrap; }
+#trades td.actions button { padding: .2rem .45rem; font-size: .8rem; }
+
+/* calendar grid for the review view — the panel takes the full row so the
+   grid of day cells has room to wrap instead of running off the edge. */
+#calendar { grid-column: 1 / -1; }
+.cal { display:grid; grid-template-columns:repeat(auto-fill,minmax(72px,1fr));
+  gap:.25rem; overflow-x:auto; }
 .cal .day { padding:.4rem; border-radius:6px; background:var(--zero);
   font-family:var(--mono); font-size:.75rem; text-align:center; }
+.cal .day.selected { box-shadow: 0 0 0 2px var(--ink2) inset; }

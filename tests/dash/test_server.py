@@ -158,6 +158,12 @@ def test_editing_a_synced_trade_is_409(live_server):
     assert store.SYNCED_ERROR in e.value.read().decode()
 
 
+def test_favicon_returns_204(live_server):
+    _, base = live_server
+    with urllib.request.urlopen(base + "/favicon.ico", timeout=5) as r:
+        assert r.status == 204
+
+
 def test_unknown_static_path_cannot_escape(live_server):
     _, base = live_server
     with pytest.raises(urllib.error.HTTPError) as e:

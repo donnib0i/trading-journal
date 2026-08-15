@@ -79,3 +79,14 @@ def test_js_does_no_pnl_arithmetic():
     js = (server.STATIC / "dash.js").read_text()
     for banned in ("total_pnl +", "total_pnl+", "streak +", "streak+"):
         assert banned not in js, f"dash.js computes state: {banned!r}"
+
+
+def test_cap_warnings_are_rendered():
+    """The per-trade cap is the one rule the data supports; it must be visible."""
+    js = (server.STATIC / "dash.js").read_text()
+    assert "cap_warnings" in js, "dash.js never reads cap_warnings"
+
+
+def test_cap_message_uses_the_configured_threshold():
+    js = (server.STATIC / "dash.js").read_text()
+    assert "markers" in js, "cap message must read the threshold, not hardcode -50"

@@ -202,6 +202,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?")[0]
         try:
+            if path == "/favicon.ico":
+                # No icon file exists and none should be fetched externally —
+                # 204 just tells the browser to stop asking.
+                self.send_response(204)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             if path.startswith("/static/"):
                 return self._serve_static(path)
             if path in ("/live", "/review"):
