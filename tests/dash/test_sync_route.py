@@ -84,6 +84,22 @@ def test_sync_response_carries_no_trade_payload(live):
     assert "flat" not in raw
 
 
+def test_nested_payload_under_a_permitted_key_is_dropped(live):
+    """A shallow allowlist would forward this; depth must not smuggle data."""
+    _, base, monkeypatch = live
+    monkeypatch.setattr(server, "run_day_sync", lambda account, day: {
+        "date": day, "trade_count": 2, "total_pnl": 5.0,
+        "trades": {"leaked": "NESTED-SECRET"},
+        "sessions": [{"token": "SESSIONSECRET"}],
+    })
+    raw = post(base, "/api/sync", {"day": "2026-08-10"}).read().decode()
+    assert "NESTED-SECRET" not in raw
+    assert "SESSIONSECRET" not in raw
+    body = json.loads(raw)
+    assert body["synced"]["trade_count"] == 2
+    assert body["synced"]["trades"] is None
+
+
 def test_sync_activates_the_served_account_before_writing(live):
     """Fetching account A and writing into B is the failure mode here."""
     _, base, monkeypatch = live

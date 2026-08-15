@@ -29,11 +29,17 @@ CSRF_TOKEN = secrets.token_urlsafe(32)
 CONTENT_TYPES = {".css": "text/css", ".js": "application/javascript",
                  ".html": "text/html; charset=utf-8"}
 
-# Only these keys may cross into the browser. The sync result also carries
-# trade_map and flat — the full option history — plus whatever the login layer
-# attached. Nothing outside this set is ever serialised.
+# Only these keys may cross into the browser, and only as scalars. The raw
+# sync result carries trade_map and flat — the entire option history — plus
+# whatever the login layer attached. A shallow key filter is not enough: a
+# nested dict under a permitted key would ride along untouched.
 SYNC_KEYS = ("date", "trade_count", "total_pnl", "sessions", "trades",
              "incomplete", "complete")
+
+
+def _scalar(value):
+    """Numbers, strings, booleans and None only — never a container."""
+    return value if isinstance(value, (int, float, str, bool, type(None))) else None
 
 
 def run_day_sync(account, day):
@@ -262,6 +268,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(400, "unknown account")
                 Handler.account = target
                 db.activate(target)
+                # Both keys are written for consistency with cli.py's own switch
+                # handlers. Note they land in this account's OWN database, while
+                # a fresh CLI process reads last_account from the default one —
+                # so this does not yet persist the choice across processes.
+                # Tracked as a known gap, not fixed here.
                 db.set_meta("last_account", target)
                 db.set_active_account(target)
                 return self._json(200, views.header(target))
@@ -275,7 +286,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(502, result["error"])
                 if "message" in result:
                     return self._json(200, {"message": result["message"]})
-                synced = {k: result[k] for k in SYNC_KEYS if k in result}
+                synced = {k: _scalar(result[k]) for k in SYNC_KEYS if k in result}
                 synced["replaced_manual"] = before
                 return self._json(200, {
                     "synced": synced,
