@@ -132,6 +132,7 @@ def review(account=None, day=None):
     return {
         "account": header(account)["account"],
         "day": day,
+        "is_today": day == _today(),
         "report": report,
         "session_strip": store.day_trades(day, account),
         "daily": report["daily"],

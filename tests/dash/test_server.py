@@ -3,6 +3,7 @@ import re
 import socket
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import pytest
@@ -60,6 +61,23 @@ def test_get_pages_render(live_server):
             assert b"<html" in r.read().lower()
 
 
+def test_review_day_query_param_is_served(live_server):
+    _, base = live_server
+    store.add_manual_trade("2026-08-06", "GLD", "call", 20.0, account="999999999")
+    with urllib.request.urlopen(base + "/review?day=2026-08-06", timeout=5) as r:
+        assert r.status == 200
+        assert b"2026-08-06" in r.read()
+
+
+@pytest.mark.parametrize("bad", ["notadate", "2026-13-01",
+                                  "2026-08-06'; DROP TABLE trades;--", ""])
+def test_bad_day_query_param_is_400(live_server, bad):
+    _, base = live_server
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/review?day={urllib.parse.quote(bad)}", timeout=5)
+    assert e.value.code == 400
+
+
 def test_no_cors_headers(live_server):
     _, base = live_server
     with urllib.request.urlopen(base + "/", timeout=5) as r:
@@ -111,6 +129,22 @@ def test_invalid_trade_payload_is_400(live_server, payload):
     with pytest.raises(urllib.error.HTTPError) as e:
         post(base, "/api/trade", payload, token=server.CSRF_TOKEN, origin=base)
     assert e.value.code == 400
+
+
+@pytest.mark.parametrize("reason", ["", "   ", "\n\t", None, 5, {"a": 1}])
+def test_override_without_a_real_reason_is_400(live_server, reason):
+    _, base = live_server
+    with pytest.raises(urllib.error.HTTPError) as e:
+        post(base, "/api/override", {"reason": reason},
+             token=server.CSRF_TOKEN, origin=base)
+    assert e.value.code == 400
+
+
+def test_override_with_a_reason_succeeds(live_server):
+    _, base = live_server
+    r = post(base, "/api/override", {"reason": "news spike, taking one more"},
+             token=server.CSRF_TOKEN, origin=base)
+    assert r.status == 200
 
 
 def test_editing_a_synced_trade_is_409(live_server):

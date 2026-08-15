@@ -51,7 +51,7 @@
     <!-- Read-only by design: review is retrospective, not a place to edit
          trades. Editing (and the synced/edit/delete controls that go with
          it) belongs on the live view only. -->
-    <section class="panel" id="session_strip"><h2>today's trades</h2>
+    <section class="panel" id="session_strip"><h2>trades — <span id="strip-day"></span></h2>
       <table><thead><tr><th>#</th><th>sym</th><th>side</th><th>P&amp;L</th></tr></thead>
       <tbody id="session-strip-body"></tbody></table>
     </section>
@@ -70,11 +70,14 @@
 
     const cal = document.querySelector('#cal-grid');
     d.daily.forEach(day => {
-      const cell = document.createElement('div');
-      cell.className = 'day ' + DASH.cls(day.pnl);
+      const cell = document.createElement('a');
+      cell.href = '/review?day=' + day.date;
+      cell.className = 'day ' + DASH.cls(day.pnl) + (day.date === d.day ? ' selected' : '');
       cell.textContent = day.date.slice(5) + ' ' + DASH.money(day.pnl);
       cal.appendChild(cell);
     });
+
+    document.querySelector('#strip-day').textContent = d.day + (d.is_today ? ' (today)' : '');
 
     document.querySelector('#t-runs').textContent =
       r.tilt.runs + ' (' + r.tilt.expected_runs.toFixed(1) + ')';

@@ -53,6 +53,14 @@ def test_review_session_strip_is_ordered(acct):
     assert [t["symbol"] for t in v["session_strip"]] == ["QQQ", "SPY"]
 
 
+def test_review_honours_an_explicit_day(acct):
+    store.add_manual_trade("2026-08-06", "GLD", "call", 20.0, account=acct)
+    store.add_manual_trade("2026-08-06", "SPY", "call", -27.0, account=acct)
+    v = views.review(account=acct, day="2026-08-06")
+    assert v["day"] == "2026-08-06"
+    assert [t["symbol"] for t in v["session_strip"]][:2] == ["GLD", "SPY"]
+
+
 def test_header_lists_registered_accounts(acct):
     h = views.header(account=acct)
     assert any(a["number"] == acct for a in h["accounts"])

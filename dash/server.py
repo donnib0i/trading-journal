@@ -16,6 +16,7 @@ import traceback
 from datetime import date
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from urllib.parse import urlparse, parse_qs
 
 from .. import db
 from . import settings, store, views
@@ -186,21 +187,37 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("payload too large")
         return json.loads(self.rfile.read(length) or b"{}")
 
+    def _day_param(self):
+        """?day=YYYY-MM-DD, or None. Rejects anything that is not an ISO date."""
+        raw = (parse_qs(urlparse(self.path).query, keep_blank_values=True)
+               .get("day") or [None])[0]
+        if raw is None:
+            return None
+        try:
+            return date.fromisoformat(raw).isoformat()
+        except ValueError:
+            raise ValueError("day must be YYYY-MM-DD")
+
     # ── GET ──────────────────────────────────────────────────────────────
     def do_GET(self):
         path = self.path.split("?")[0]
         try:
             if path.startswith("/static/"):
                 return self._serve_static(path)
+            if path in ("/live", "/review"):
+                try:
+                    day = self._day_param()
+                except ValueError as exc:
+                    return self._error(400, str(exc))
             if path == "/":
                 ctx = views.preflight(self.account)
                 page = "preflight.html"
             elif path == "/live":
-                ctx = views.live(self.account)
+                ctx = views.live(self.account, day)
                 ctx["state"] = vars(ctx["state"])
                 page = "live.html"
             elif path == "/review":
-                ctx = views.review(self.account)
+                ctx = views.review(self.account, day)
                 page = "review.html"
             elif path == "/settings":
                 ctx = {"header": views.header(self.account),
@@ -252,9 +269,11 @@ class Handler(BaseHTTPRequestHandler):
             elif re.fullmatch(r"/api/trade/\d+/delete", path):
                 store.delete_trade(int(path.split("/")[3]), account=self.account)
             elif path == "/api/override":
+                reason = body.get("reason")
+                if not isinstance(reason, str) or not reason.strip():
+                    return self._error(400, "an override needs a reason — it goes in your review")
                 state = store.live_state(day, self.account)
-                store.record_override(day, body.get("reason", ""),
-                                      state.total_pnl, account=self.account)
+                store.record_override(day, reason, state.total_pnl, account=self.account)
             elif path == "/api/settings":
                 for key, value in body.get("values", {}).items():
                     settings.set_value(key, value, self.account)
