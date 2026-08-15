@@ -25,7 +25,9 @@
     </section>
     <section class="panel" id="data-tab"><h2>data</h2>
       <p>reconciled through: <span class="num" id="reconciled-through"></span></p>
-      <button id="sync">sync now</button>
+      <p class="warning">Replaces today's manually logged trades with the broker's verified fills.</p>
+      <button id="sync">sync today from Robinhood</button>
+      <p id="sync-result"></p>
     </section>
     <section class="panel" id="panels-tab"><h2>panels</h2>
       <div id="panel-lists"></div>
@@ -65,30 +67,45 @@
 
     const acctForm = document.querySelector('#accounts-form');
     d.header.accounts.forEach(acc => {
-      const label = document.createElement('label');
-      label.style.display = 'block';
-      const radio = document.createElement('input');
-      radio.type = 'radio';
-      radio.name = 'account';
-      radio.value = acc.number;
-      radio.checked = acc.number === d.header.account;
-      label.appendChild(radio);
-      label.appendChild(document.createTextNode(' ' + acc.nickname));
-      acctForm.appendChild(label);
-    });
-    acctForm.addEventListener('change', async e => {
-      try {
-        await DASH.post('/api/account', {account: e.target.value});
-        location.reload();
-      } catch (err) { alert(err.message); }
+      const row = document.createElement('div');
+      row.className = 'panel-row';
+      const label = document.createElement('span');
+      label.textContent = acc.nickname + ' (…' + acc.number.slice(-4) + ')' +
+        (acc.graded ? ' — graded' : '');
+      row.appendChild(label);
+      if (acc.number === d.header.account) {
+        const current = document.createElement('span');
+        current.textContent = ' current';
+        row.appendChild(current);
+      } else {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = 'switch';
+        btn.addEventListener('click', async () => {
+          try {
+            await DASH.post('/api/account', {account: acc.number});
+            location.reload();
+          } catch (err) { alert(err.message); }
+        });
+        row.appendChild(btn);
+      }
+      acctForm.appendChild(row);
     });
 
     document.querySelector('#reconciled-through').textContent =
       d.header.reconciled_through || 'never';
     document.querySelector('#sync').addEventListener('click', async () => {
+      const resultEl = document.querySelector('#sync-result');
+      resultEl.textContent = 'syncing…';
       try {
-        await DASH.post('/api/sync', {});
-      } catch (err) { alert(err.message); }
+        const body = await DASH.post('/api/sync', {day: new Date().toISOString().slice(0, 10)});
+        if (body.message) {
+          resultEl.textContent = body.message;
+        } else {
+          resultEl.textContent = body.synced.trade_count + ' trade(s) synced, ' +
+            body.synced.replaced_manual + ' manual row(s) replaced.';
+        }
+      } catch (err) { resultEl.textContent = err.message; }
     });
 
     // panels tab — visibility + order, per view. State lives in `state`,

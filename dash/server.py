@@ -29,6 +29,25 @@ CSRF_TOKEN = secrets.token_urlsafe(32)
 CONTENT_TYPES = {".css": "text/css", ".js": "application/javascript",
                  ".html": "text/html; charset=utf-8"}
 
+# Only these keys may cross into the browser. The sync result also carries
+# trade_map and flat — the full option history — plus whatever the login layer
+# attached. Nothing outside this set is ever serialised.
+SYNC_KEYS = ("date", "trade_count", "total_pnl", "sessions", "trades",
+             "incomplete", "complete")
+
+
+def run_day_sync(account, day):
+    """Single-day top-up for one account. Split out so tests can substitute it.
+
+    ingest_robinhood_session writes through the process-global active database,
+    so the account must be activated first — passing account_number alone only
+    chooses which account is fetched from Robinhood, not which one is written.
+    """
+    from .. import ingest
+    db.activate(account)
+    return ingest.ingest_robinhood_session(
+        day, account_number=account, profile=db.get_account_login(account))
+
 
 def enforce_token_permissions():
     """The Robinhood session pickle must not be group- or world-readable."""
@@ -238,11 +257,31 @@ class Handler(BaseHTTPRequestHandler):
                 self._save_layout(body)
                 return self._json(200, {"ok": True})
             elif path == "/api/account":
-                Handler.account = body.get("account")
-                db.set_active_account(Handler.account)
-                return self._json(200, {"account": Handler.account})
+                target = body.get("account")
+                if not isinstance(target, str) or not target or target not in db.load_registry():
+                    return self._error(400, "unknown account")
+                Handler.account = target
+                db.activate(target)
+                db.set_meta("last_account", target)
+                db.set_active_account(target)
+                return self._json(200, views.header(target))
             elif path == "/api/sync":
-                return self._error(501, "run `j sync` in the terminal for now")
+                account = self.account or db.current_account()
+                if not account:
+                    return self._error(400, "no account selected")
+                before = len(store.day_trades(day, account))
+                result = run_day_sync(account, day)
+                if "error" in result:
+                    return self._error(502, result["error"])
+                if "message" in result:
+                    return self._json(200, {"message": result["message"]})
+                synced = {k: result[k] for k in SYNC_KEYS if k in result}
+                synced["replaced_manual"] = before
+                return self._json(200, {
+                    "synced": synced,
+                    "state": vars(store.live_state(day, account)),
+                    "trades": store.day_trades(day, account),
+                })
             else:
                 return self._error(404, "not found")
         except store.SyncedTradeError as exc:
