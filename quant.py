@@ -178,7 +178,10 @@ def winner_extension_sim(dec, pcts=(10, 20, 30, 40)):
         for p in pcts]}
 
 
-def by_symbol(dec, min_n=25):
+SYMBOL_MIN_N = 25   # graded decisions a symbol needs before its win rate means anything
+
+
+def by_symbol(dec, min_n=SYMBOL_MIN_N):
     base = baseline(dec)["win_rate"]
     groups = defaultdict(list)
     for d in dec:
@@ -287,6 +290,7 @@ def full_report(account=None):
         "loss_cap": loss_cap_sim(dec),
         "winner_ext": winner_extension_sim(dec),
         "symbols": by_symbol(dec),
+        "symbols_min_n": SYMBOL_MIN_N,
         "daily": daily_pnl(dec),
         "risk": risk(dec),
     }

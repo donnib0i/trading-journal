@@ -34,6 +34,23 @@ function capSummaryText(warnings, cap) {
   return `${warnings.length} trades lost more than your ${capAmt} cap: ${parts}.`;
 }
 
+// A header-only table looks like a bug. If nothing was appended, say why the
+// panel is empty instead of leaving column labels floating over nothing.
+function emptyNote(selector, text) {
+  const body = document.querySelector(selector);
+  if (!body || body.children.length) return;
+  const head = body.closest('table').querySelector('thead');
+  const cols = head ? head.querySelectorAll('th').length : 1;
+  if (head) head.hidden = true;   // column labels over nothing read as a bug
+  const td = document.createElement('td');
+  td.colSpan = cols;
+  td.className = 'empty';
+  td.textContent = text;
+  const tr = document.createElement('tr');
+  tr.appendChild(td);
+  body.appendChild(tr);
+}
+
 function renderLive(data) {
   const s = data.state;
   document.querySelector('#pnl .big').textContent = money(s.total_pnl);
@@ -97,4 +114,4 @@ function startStepAway(seconds) {
   const id = setInterval(tick, 1000);
 }
 
-window.DASH = {post, renderLive, startStepAway, DATA, money, cls, pct};
+window.DASH = {post, renderLive, startStepAway, emptyNote, DATA, money, cls, pct};

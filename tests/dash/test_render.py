@@ -90,3 +90,28 @@ def test_cap_warnings_are_rendered():
 def test_cap_message_uses_the_configured_threshold():
     js = (server.STATIC / "dash.js").read_text()
     assert "markers" in js, "cap message must read the threshold, not hardcode -50"
+
+
+def test_empty_table_helper_exists():
+    """A table with no rows must read as 'nothing here yet', not as broken."""
+    js = (server.STATIC / "dash.js").read_text()
+    assert "emptyNote" in js, "dash.js has no empty-state helper"
+    assert "emptyNote" in window_exports(js), "emptyNote is not exposed on DASH"
+
+
+def window_exports(js):
+    return re.search(r"window\.DASH\s*=\s*\{(.*?)\}", js, re.S).group(1)
+
+
+@pytest.mark.parametrize("body_id", ["stop-sim-body", "by-decision-body",
+                                     "by-symbol-body", "session-strip-body"])
+def test_review_tables_have_an_empty_state(body_id):
+    text = (server.TEMPLATES / "review.html").read_text()
+    assert re.search(r"emptyNote\([^)]*#" + body_id, text), \
+        f"{body_id} renders header-only when it has no rows"
+
+
+def test_symbol_empty_state_quotes_the_real_threshold():
+    """The 'not enough data' copy must come from the report, not a hardcoded 25."""
+    text = (server.TEMPLATES / "review.html").read_text()
+    assert "symbols_min_n" in text

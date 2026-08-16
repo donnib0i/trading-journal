@@ -87,6 +87,15 @@ def test_quant_is_account_scoped_without_touching_the_global(acct):
     assert report["baseline"]["n"] == 2
 
 
+def test_report_publishes_the_symbol_threshold(acct):
+    """`symbols` is empty until a symbol has enough graded decisions. The UI
+    has to say so, which means it needs the threshold, not a magic 25."""
+    from journal import quant
+    report = quant.full_report(acct)
+    assert report["symbols"] == []
+    assert report["symbols_min_n"] == quant.SYMBOL_MIN_N
+
+
 def test_review_uses_the_named_account(acct):
     v = views.review(account=acct, day="2026-08-10")
     assert v["report"]["baseline"]["n"] == 2

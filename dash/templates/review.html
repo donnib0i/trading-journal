@@ -143,6 +143,13 @@
       tr.appendChild(pnlTd);
       stripBody.appendChild(tr);
     });
+
+    DASH.emptyNote('#stop-sim-body', 'no graded decisions to simulate against yet');
+    DASH.emptyNote('#by-decision-body', 'no graded decisions yet');
+    DASH.emptyNote('#by-symbol-body',
+      'not enough history — a symbol needs ' + r.symbols_min_n +
+      ' graded decisions before its win rate means anything');
+    DASH.emptyNote('#session-strip-body', 'no trades logged on ' + d.day);
   </script>
 </body>
 </html>
