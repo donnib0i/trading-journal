@@ -1,3 +1,4 @@
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -75,6 +76,14 @@
       li.textContent = p;
       list.appendChild(li);
     });
+    if (!d.patterns.length) {
+      // Nothing flagged is a result, and a good one — say it rather than
+      // leaving a heading over an empty box that reads as broken.
+      const li = document.createElement('li');
+      li.className = 'none';
+      li.textContent = 'nothing flagged for today — no repeat pattern is due';
+      list.appendChild(li);
+    }
 
     document.querySelector('#ov-count').textContent = d.overrides.count;
     document.querySelector('#ov-avg').textContent = DASH.money(d.overrides.avg_session_pnl);

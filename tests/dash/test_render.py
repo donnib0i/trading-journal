@@ -131,3 +131,14 @@ def test_symbol_empty_state_quotes_the_real_threshold():
     """The 'not enough data' copy must come from the report, not a hardcoded 25."""
     text = (server.TEMPLATES / "review.html").read_text()
     assert "symbols_min_n" in text
+
+
+@pytest.mark.parametrize("page", ["preflight.html", "live.html", "calendar.html",
+                                  "review.html", "settings.html", "intro.html"])
+def test_template_declares_a_doctype(page):
+    """Without it the browser renders in quirks mode, where `table` ignores
+    inherited colour and falls back to black — every table on the page turns
+    unreadable on the dark ground."""
+    text = (server.TEMPLATES / page).read_text()
+    assert text.lstrip().lower().startswith("<!doctype html>"), \
+        f"{page} would render in quirks mode"

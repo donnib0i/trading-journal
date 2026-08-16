@@ -106,6 +106,42 @@ def test_calendar_totals_summarise_the_month(acct):
     assert v["totals"]["red"] == 1 and v["totals"]["green"] == 0
 
 
+def test_calendar_carries_the_whole_history_not_just_this_month(acct):
+    store.add_manual_trade("2026-06-02", "SPY", "call", 120.0, account=acct)
+    store.add_manual_trade("2026-07-09", "SPY", "put", -40.0, account=acct)
+    v = views.calendar(account=acct, month="2026-08")
+    months = {m["month"]: m for m in v["history"]}
+    assert set(months) == {"2026-06", "2026-07", "2026-08"}
+    assert [m["month"] for m in v["history"]] == sorted(months), "oldest first"
+    assert months["2026-06"]["pnl"] == 120.0
+    assert months["2026-06"]["label"] == "Jun 2026"
+    assert months["2026-08"]["is_current"] is True
+
+
+def test_alltime_totals_span_every_month(acct):
+    store.add_manual_trade("2026-06-02", "SPY", "call", 120.0, account=acct)
+    v = views.calendar(account=acct, month="2026-08")
+    a = v["alltime"]
+    assert a["pnl"] == round(120.0 - 57.0, 2)
+    assert a["days"] == 2
+    assert a["green"] == 1 and a["red"] == 1
+    assert a["best_day"] == {"date": "2026-06-02", "pnl": 120.0}
+    assert a["worst_day"] == {"date": "2026-08-10", "pnl": -57.0}
+    assert a["best_month"]["month"] == "2026-06"
+    assert a["first"] == "2026-06-02" and a["last"] == "2026-08-10"
+
+
+def test_alltime_is_empty_not_broken_on_a_fresh_account(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "_db_dir", lambda: tmp_path)
+    monkeypatch.setattr(db, "_registry_path", lambda: tmp_path / "accounts.json")
+    db.register_account("111111111", "fresh")
+    v = views.calendar(account="111111111", month="2026-08")
+    assert v["history"] == []
+    assert v["alltime"]["pnl"] == 0 and v["alltime"]["days"] == 0
+    assert v["alltime"]["best_day"] is None
+    assert v["alltime"]["best_month"] is None
+
+
 def test_calendar_defaults_to_the_month_of_today(acct):
     v = views.calendar(account=acct)
     from datetime import date

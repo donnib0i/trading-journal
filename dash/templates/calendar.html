@@ -1,3 +1,4 @@
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -40,6 +41,22 @@
         <span>fri</span><span>sat</span><span>sun</span>
       </div>
       <div class="cal-grid" id="cm-grid"></div>
+    </section>
+    <section class="panel" id="cal_history"><h2>every month traded</h2>
+      <div class="hist" id="hist"></div>
+      <p class="histfoot" id="hist-empty"></p>
+    </section>
+    <section class="panel" id="cal_alltime"><h2>all time</h2>
+      <div class="big num" id="at-pnl"></div>
+      <div class="atgrid">
+        <div><span class="atk">days traded</span><span class="num" id="at-days"></span></div>
+        <div><span class="atk">green / red</span><span class="num" id="at-gr"></span></div>
+        <div><span class="atk">best day</span><span class="num" id="at-best"></span></div>
+        <div><span class="atk">worst day</span><span class="num" id="at-worst"></span></div>
+        <div><span class="atk">best month</span><span class="num" id="at-bestm"></span></div>
+        <div><span class="atk">worst month</span><span class="num" id="at-worstm"></span></div>
+        <div><span class="atk">span</span><span class="num" id="at-span"></span></div>
+      </div>
     </section>
   </main>
   <script id="data" type="application/json">{{DATA}}</script>
@@ -97,6 +114,71 @@
       }
       grid.appendChild(cell);
     }));
+
+    // Monthly P&L, whole history, as a diverging bar anchored to a zero rule.
+    // Green/red is polarity, not identity — and it is never colour-alone: the
+    // bar's side of the zero line and its signed label both say the same
+    // thing, which is what keeps it readable for a red-green viewer.
+    const hist = document.querySelector('#hist');
+    const months = d.history;
+    if (!months.length) {
+      document.querySelector('#hist-empty').textContent =
+        'no trading days on this account yet';
+    } else {
+      const peak = Math.max(...months.map(m => Math.abs(m.pnl))) || 1;
+      months.forEach(m => {
+        const row = document.createElement('a');
+        row.className = 'hrow' + (m.is_current ? ' current' : '');
+        row.href = '/calendar?month=' + m.month;
+        row.title = `${m.label}: ${DASH.money(m.pnl)} over ` +
+                    `${m.days} ${m.days === 1 ? 'day' : 'days'}`;
+
+        const label = document.createElement('span');
+        label.className = 'hlabel num';
+        label.textContent = m.label;
+
+        const track = document.createElement('span');
+        track.className = 'htrack';
+        const bar = document.createElement('span');
+        bar.className = 'hbar ' + DASH.cls(m.pnl);
+        // Half the track is each polarity; the bar grows out from the centre.
+        bar.style.width = (Math.abs(m.pnl) / peak * 50) + '%';
+        bar.style[m.pnl < 0 ? 'right' : 'left'] = '50%';
+        track.appendChild(bar);
+
+        const val = document.createElement('span');
+        val.className = 'hval num ' + DASH.cls(m.pnl);
+        val.textContent = DASH.money(m.pnl);
+
+        const dayn = document.createElement('span');
+        dayn.className = 'hdays num';
+        dayn.textContent = m.days + 'd';
+
+        [label, track, val, dayn].forEach(el => row.appendChild(el));
+        hist.appendChild(row);
+      });
+    }
+
+    const a = d.alltime;
+    const atPnl = document.querySelector('#at-pnl');
+    atPnl.textContent = DASH.money(a.pnl);
+    atPnl.className = 'big num ' + DASH.cls(a.pnl);
+    const dayRef = v => v ? DASH.money(v.pnl) + '  ' + v.date : '—';
+    const monRef = v => v ? DASH.money(v.pnl) + '  ' + v.label : '—';
+    const put = (sel, text, value) => {
+      const el = document.querySelector(sel);
+      el.textContent = text;
+      el.className = 'num ' + (value === null || value === undefined
+        ? 'flat' : DASH.cls(value));
+    };
+    document.querySelector('#at-days').textContent = a.days;
+    document.querySelector('#at-gr').textContent = a.green + ' / ' + a.red;
+    put('#at-best', dayRef(a.best_day), a.best_day && a.best_day.pnl);
+    put('#at-worst', dayRef(a.worst_day), a.worst_day && a.worst_day.pnl);
+    put('#at-bestm', monRef(a.best_month), a.best_month && a.best_month.pnl);
+    put('#at-worstm', monRef(a.worst_month), a.worst_month && a.worst_month.pnl);
+    document.querySelector('#at-span').textContent =
+      a.first ? a.first + ' → ' + a.last : '—';
   </script>
 </body>
 </html>

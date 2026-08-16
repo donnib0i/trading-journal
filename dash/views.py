@@ -22,7 +22,7 @@ def _week_start(day):
 PANELS = {
     "preflight": ["risk_budget", "week", "month", "patterns", "overrides"],
     "live":      ["pnl", "counter", "streak", "entry", "trades"],
-    "calendar":  ["cal_summary", "cal_month"],
+    "calendar":  ["cal_summary", "cal_month", "cal_history", "cal_alltime"],
     "review":    ["verdict", "calendar", "tilt", "stop_sim",
                   "by_decision", "by_symbol", "session_strip", "reflection"],
 }
@@ -187,6 +187,7 @@ def calendar(account=None, month=None):
         "best": round(max(pnls), 2) if pnls else None,
         "worst": round(min(pnls), 2) if pnls else None,
     }
+    history, alltime = _full_history(account, month)
     return {
         "account": header(account)["account"],
         "month": month,
@@ -195,8 +196,53 @@ def calendar(account=None, month=None):
         "next": _shift_month(month, 1),
         "weeks": weeks,
         "totals": totals,
+        "history": history,
+        "alltime": alltime,
         "layout": layout("calendar", account),
     }
+
+
+def _full_history(account, current_month):
+    """Every month this account has traded, plus the all-time roll-up.
+
+    Same rule as the grid: a session with no trades is not a trading day, so
+    it neither appears in a month's total nor counts toward the day counts.
+    """
+    with db.connect(account) as conn:
+        days = conn.execute(
+            "SELECT date, total_pnl FROM sessions WHERE trade_count > 0 "
+            "ORDER BY date"
+        ).fetchall()
+
+    history = []
+    for row in days:
+        key = row["date"][:7]
+        if not history or history[-1]["month"] != key:
+            y, m = int(key[:4]), int(key[5:7])
+            history.append({"month": key,
+                            "label": f"{_calendar.month_abbr[m]} {y}",
+                            "pnl": 0.0, "days": 0,
+                            "is_current": key == current_month})
+        history[-1]["pnl"] = round(history[-1]["pnl"] + row["total_pnl"], 2)
+        history[-1]["days"] += 1
+
+    pnls = [r["total_pnl"] for r in days]
+    best = max(days, key=lambda r: r["total_pnl"]) if days else None
+    worst = min(days, key=lambda r: r["total_pnl"]) if days else None
+    alltime = {
+        "pnl": round(sum(pnls), 2),
+        "days": len(days),
+        "green": sum(1 for p in pnls if p > 0),
+        "red": sum(1 for p in pnls if p < 0),
+        "months": len(history),
+        "best_day": {"date": best["date"], "pnl": round(best["total_pnl"], 2)} if best else None,
+        "worst_day": {"date": worst["date"], "pnl": round(worst["total_pnl"], 2)} if worst else None,
+        "best_month": max(history, key=lambda m: m["pnl"]) if history else None,
+        "worst_month": min(history, key=lambda m: m["pnl"]) if history else None,
+        "first": days[0]["date"] if days else None,
+        "last": days[-1]["date"] if days else None,
+    }
+    return history, alltime
 
 
 def review(account=None, day=None):

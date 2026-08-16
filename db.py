@@ -2,12 +2,18 @@
 
 import sqlite3
 import json
+import os
 from contextlib import contextmanager
 from pathlib import Path
 from datetime import date, datetime
 from typing import Optional
 
-DB_PATH = Path(__file__).parent / "journal.db"
+# JOURNAL_DB_DIR points the whole journal — registry and every account
+# database — at another directory. It exists so a checkout other than the one
+# holding your ledger (a worktree, a branch under test) can be run against
+# real data without copying database files around and risking two divergent
+# copies of the truth. Unset, everything lives beside this file as before.
+DB_PATH = Path(os.environ.get("JOURNAL_DB_DIR") or Path(__file__).parent) / "journal.db"
 
 # ── multi-account registry ────────────────────────────────────────────────────
 # Each Robinhood account gets its OWN database file. The journal's stats, tilt

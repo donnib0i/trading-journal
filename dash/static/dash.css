@@ -210,6 +210,16 @@ main[data-locked="1"]::after {
   background:#18222E; }
 .cal .day.selected { border-color:var(--ink); box-shadow:0 0 0 1px var(--ink) inset; }
 
+/* ── preflight ──────────────────────────────────────────────────────────── */
+/* Row labels are short phrases; wrapping "risk per trade" onto two lines
+   makes a four-row table look like eight. */
+#risk_budget td:first-child { white-space:nowrap; }
+#patterns ul { margin:0; padding-left:1.1rem; }
+#patterns li { color:var(--ink); font-size:.85rem; line-height:1.55;
+  margin-bottom:.4rem; }
+#patterns li.none { list-style:none; margin-left:-1.1rem; color:var(--ink2);
+  font-size:.8rem; }
+
 /* ── settings ───────────────────────────────────────────────────────────── */
 /* Rule keys are constants (DAILY_STOP_HARD) — set them in mono so they read
    as identifiers, and give every row the same rhythm. */
@@ -331,6 +341,42 @@ main.prose a { color:var(--ref); }
   .glossary { grid-template-columns:1fr; gap:.15rem; }
   .glossary dd { margin-bottom:.6rem; }
 }
+
+/* ── monthly history bar ────────────────────────────────────────────────── */
+#cal_history, #cal_alltime { grid-column: 1 / -1; }
+.hist { display:flex; flex-direction:column; gap:.15rem; }
+.hrow { display:grid; grid-template-columns:5.5rem 1fr 6rem 2.5rem;
+  align-items:center; gap:.6rem; padding:.3rem .4rem; border-radius:8px;
+  text-decoration:none; color:var(--ink);
+  transition:background var(--fast) var(--ease); }
+.hrow:hover { background:rgba(255,255,255,.04); }
+.hrow.current { background:rgba(255,255,255,.05);
+  box-shadow:0 0 0 1px var(--line2) inset; }
+.hlabel { font-size:.74rem; color:var(--ink2); }
+.hdays { font-size:.7rem; color:var(--mut); text-align:right; }
+.hval { font-size:.8rem; text-align:right; }
+/* The zero rule is the reference line: one hairline down the middle, with
+   each bar growing out from it. Bars are thin and end-rounded away from the
+   baseline so the anchored end stays visually pinned to zero. */
+.htrack { position:relative; height:16px; }
+.htrack::before { content:""; position:absolute; left:50%; top:-2px; bottom:-2px;
+  width:1px; background:var(--line2); }
+.hbar { position:absolute; top:3px; height:10px; min-width:2px;
+  border-radius:3px; }
+.hbar.gain { background:var(--gain); border-top-left-radius:0;
+  border-bottom-left-radius:0; }
+.hbar.loss { background:var(--loss); border-top-right-radius:0;
+  border-bottom-right-radius:0; }
+.hbar.flat { background:var(--mut); }
+.histfoot { color:var(--ink2); font-size:.82rem; margin:.2rem 0 0; }
+
+.atgrid { display:grid; gap:.5rem 1.5rem; margin-top:.75rem;
+  grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); }
+.atgrid > div { display:flex; justify-content:space-between; align-items:baseline;
+  gap:.75rem; border-bottom:1px solid var(--line); padding-bottom:.35rem; }
+.atk { font-size:.72rem; letter-spacing:.06em; text-transform:uppercase;
+  color:var(--mut); }
+.atgrid .num { font-size:.82rem; }
 
 /* ── motion is optional ─────────────────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {

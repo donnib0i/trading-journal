@@ -1,3 +1,4 @@
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -26,8 +27,9 @@
         <tr><td>p(edge&gt;0)</td><td class="num" id="v-pedge"></td></tr>
       </table>
     </section>
-    <section class="panel" id="calendar"><h2>calendar</h2>
+    <section class="panel" id="calendar"><h2>recent days</h2>
       <div class="cal" id="cal-grid"></div>
+      <p class="histfoot"><a href="/calendar">every month traded →</a></p>
     </section>
     <section class="panel" id="tilt"><h2>tilt</h2>
       <table>
@@ -82,7 +84,14 @@
     document.querySelector('#v-pedge').textContent = DASH.pct(r.baseline.p_edge_pos);
 
     const cal = document.querySelector('#cal-grid');
-    d.daily.forEach(day => {
+    // The last few weeks only — /calendar owns the full history now, and a
+    // year of day chips here buried the panels underneath it.
+    const recent = d.daily.slice(-21);
+    if (!recent.some(x => x.date === d.day)) {
+      const sel = d.daily.find(x => x.date === d.day);
+      if (sel) recent.push(sel);            // never hide the day being reviewed
+    }
+    recent.forEach(day => {
       const cell = document.createElement('a');
       cell.href = '/review?day=' + day.date;
       cell.className = 'day ' + DASH.cls(day.pnl) + (day.date === d.day ? ' selected' : '');
