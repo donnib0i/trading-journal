@@ -231,3 +231,25 @@ def test_ensure_schema_adds_tables_to_an_older_database(acct):
         names = {r["name"] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"trade_notes", "reflections"} <= names
+
+
+# ── per-account preferences ──────────────────────────────────────────────
+
+def test_auto_sync_defaults_off_and_toggles(acct):
+    assert store.auto_sync(account=acct) is False
+    store.set_auto_sync(True, account=acct)
+    assert store.auto_sync(account=acct) is True
+    store.set_auto_sync(False, account=acct)
+    assert store.auto_sync(account=acct) is False
+
+
+def test_auto_sync_is_per_account(acct, tmp_path):
+    db.register_account("111111111", "other")
+    store.set_auto_sync(True, account=acct)
+    assert store.auto_sync(account="111111111") is False, "a preference is not global"
+
+
+def test_last_sync_is_recorded_and_read_back(acct):
+    assert store.last_sync(account=acct) is None
+    stamp = store.mark_synced(account=acct)
+    assert store.last_sync(account=acct) == stamp

@@ -198,6 +198,9 @@ def calendar(account=None, month=None):
         "totals": totals,
         "history": history,
         "alltime": alltime,
+        "auto_sync": store.auto_sync(account),
+        "last_sync": store.last_sync(account),
+        "is_current_month": month == date.today().strftime("%Y-%m"),
         "layout": layout("calendar", account),
     }
 

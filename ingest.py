@@ -749,3 +749,56 @@ def ingest_robinhood_session(target_date: str = None, account_number: str = None
         notes="synced from robinhood",
         grade=graded,
     )
+
+
+def ingest_robinhood_range(start: str, end: str, account_number: str = None,
+                           profile: str = None) -> Dict:
+    """Sync every trading day between start and end (inclusive), in ONE fetch.
+
+    sync_account_history already returns the account's whole history keyed by
+    date, so filling a month costs the same single login as filling one day.
+    Doing this per-day would re-fetch the entire order book once per square on
+    the calendar — and re-trigger MFA on a stale session every time.
+
+    Days in the window that the broker has no trades for are left alone rather
+    than blanked: "no trades that day" and "not synced yet" look identical in
+    the database, and wiping would turn a fetch hiccup into lost history.
+    """
+    if start > end:
+        raise ValueError("start must be on or before end")
+
+    account_number = account_number or db.get_active_account()
+    if not account_number:
+        return {"error": "No active account. Run `j sync` first to choose one."}
+
+    data = sync_account_history(account_number, profile=profile)
+    if "error" in data:
+        return data
+
+    graded = account_number == db.get_graded_account()
+    days = sorted(d for d in data["trade_map"] if start <= d <= end)
+    written, trades = [], 0
+    for day in days:
+        day_trades = data["trade_map"][day]
+        if not day_trades:
+            continue
+        existing = db.get_session(day)
+        if existing:
+            db.delete_synced_trades(existing["id"])
+        result = ingest_manual_session(day=day, trades=day_trades,
+                                       notes="synced from robinhood", grade=graded)
+        if "error" in result:
+            return {"error": f"{day}: {result['error']}"}
+        written.append(day)
+        trades += len(day_trades)
+
+    return {
+        "account_number": account_number,
+        "start": start,
+        "end": end,
+        "dates": written,
+        "days": len(written),
+        "trade_count": trades,
+        "incomplete_dates": [d for d in data.get("incomplete_dates", [])
+                             if start <= d <= end],
+    }

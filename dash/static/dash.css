@@ -266,6 +266,12 @@ main[data-locked="1"]::after {
   transition:color var(--fast) var(--ease), border-color var(--fast) var(--ease),
              transform var(--fast) var(--ease); }
 .mnav:hover { color:var(--ink); border-color:var(--line2); transform:translateY(-1px); }
+.cal-nav .navspacer { flex:1; }
+.cal-nav { flex-wrap:wrap; align-items:center; }
+.autolabel { display:flex; align-items:center; gap:.35rem; font-size:.75rem;
+  color:var(--ink2); cursor:pointer; }
+.syncnote { font-size:.78rem; color:var(--ink2); margin:0 0 .75rem; min-height:1em; }
+.syncnote.failed { color:var(--loss); }
 .cal-dow, .cal-grid { display:grid; grid-template-columns:repeat(7,1fr); gap:.4rem; }
 .cal-dow { margin-bottom:.4rem; }
 .cal-dow span { font-size:.64rem; letter-spacing:.12em; text-transform:uppercase;

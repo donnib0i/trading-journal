@@ -35,7 +35,13 @@
         <a class="mnav" id="cm-prev">← prev</a>
         <a class="mnav" id="cm-today">this month</a>
         <a class="mnav" id="cm-next">next →</a>
+        <span class="navspacer"></span>
+        <button id="sync-month" type="button">sync this month from Robinhood</button>
+        <label class="autolabel" title="On load, pull the current month from Robinhood — at most once every 5 minutes, and never for a past month, which cannot change.">
+          <input type="checkbox" id="auto-sync"> auto
+        </label>
       </div>
+      <p class="syncnote" id="sync-status"></p>
       <div class="cal-dow">
         <span>mon</span><span>tue</span><span>wed</span><span>thu</span>
         <span>fri</span><span>sat</span><span>sun</span>
@@ -157,6 +163,60 @@
         [label, track, val, dayn].forEach(el => row.appendChild(el));
         hist.appendChild(row);
       });
+    }
+
+    // ── Robinhood sync ──────────────────────────────────────────────────
+    // One fetch covers the whole month; the server does the day-splitting.
+    // Logging in is not something this page can do — the sync reuses the
+    // session `j login` stored. If that has expired the server says so and
+    // the message is shown verbatim rather than being retried.
+    const status = document.querySelector('#sync-status');
+    const syncBtn = document.querySelector('#sync-month');
+    const autoBox = document.querySelector('#auto-sync');
+    const STALE_MS = 5 * 60 * 1000;
+
+    const describe = s => {
+      if (!s.days) return 'Robinhood had no filled options trades this month.';
+      const days = s.days + (s.days === 1 ? ' day' : ' days');
+      const trades = s.trade_count + (s.trade_count === 1 ? ' trade' : ' trades');
+      const partial = s.incomplete_dates && s.incomplete_dates.length
+        ? ` · ${s.incomplete_dates.length} day(s) have unresolved legs` : '';
+      return `${days}, ${trades} synced${partial}.`;
+    };
+
+    async function syncMonth(auto) {
+      syncBtn.disabled = true;
+      status.textContent = auto ? 'auto-syncing this month…' : 'syncing…';
+      status.className = 'syncnote';
+      try {
+        const r = await DASH.post('/api/sync-month', {month: d.month});
+        status.textContent = describe(r.synced) + ' Reloading…';
+        location.reload();
+      } catch (err) {
+        status.textContent = err.message;
+        status.className = 'syncnote failed';
+        syncBtn.disabled = false;
+      }
+    }
+
+    syncBtn.addEventListener('click', () => syncMonth(false));
+
+    autoBox.checked = d.auto_sync;
+    autoBox.addEventListener('change', async () => {
+      try {
+        await DASH.post('/api/auto-sync', {enabled: autoBox.checked});
+        status.textContent = autoBox.checked
+          ? 'Auto-sync on — this month refreshes when you open the calendar.'
+          : 'Auto-sync off.';
+      } catch (err) { autoBox.checked = !autoBox.checked; alert(err.message); }
+    });
+
+    // Only the current month: a finished month cannot gain trades, so
+    // re-fetching it on every visit would be a login for nothing.
+    const stale = !d.last_sync || (Date.now() - Date.parse(d.last_sync)) > STALE_MS;
+    if (d.auto_sync && d.is_current_month && stale) syncMonth(true);
+    else if (d.last_sync) {
+      status.textContent = 'last synced ' + new Date(d.last_sync).toLocaleString();
     }
 
     const a = d.alltime;

@@ -13,7 +13,7 @@ import socket
 import stat
 import sys
 import traceback
-from datetime import date
+from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
@@ -54,6 +54,28 @@ def run_day_sync(account, day):
     db.activate(account)
     return ingest.ingest_robinhood_session(
         day, account_number=account, profile=db.get_account_login(account))
+
+
+def run_range_sync(account, start, end):
+    """Multi-day top-up for one account. Split out so tests can substitute it,
+    same as run_day_sync — and for the same reason: it talks to Robinhood."""
+    from .. import ingest
+    db.activate(account)
+    return ingest.ingest_robinhood_range(
+        start, end, account_number=account, profile=db.get_account_login(account))
+
+
+def month_bounds(month):
+    """('2026-08') -> ('2026-08-01', '2026-08-31'). Raises on anything else."""
+    if not re.fullmatch(r"\d{4}-\d{2}", month or ""):
+        raise ValueError("month must be YYYY-MM")
+    year, mon = int(month[:4]), int(month[5:7])
+    try:
+        first = date(year, mon, 1)
+    except ValueError:
+        raise ValueError("month must be YYYY-MM")
+    last = date(year + (mon == 12), mon % 12 + 1, 1) - timedelta(days=1)
+    return first.isoformat(), last.isoformat()
 
 
 def enforce_token_permissions():
@@ -332,6 +354,24 @@ class Handler(BaseHTTPRequestHandler):
                 db.set_meta("last_account", target)
                 db.set_active_account(target)
                 return self._json(200, views.header(target))
+            elif path == "/api/sync-month":
+                account = self.account or db.current_account()
+                if not account:
+                    return self._error(400, "no account selected")
+                month = body.get("month")
+                start, end = month_bounds(month)          # ValueError -> 400
+                result = run_range_sync(account, start, end)
+                if "error" in result:
+                    return self._error(502, result["error"])
+                return self._json(200, {"month": month, "synced": result,
+                                        "last_sync": store.mark_synced(account)})
+            elif path == "/api/auto-sync":
+                enabled = bool(body.get("enabled"))
+                account = self.account or db.current_account()
+                if not account:
+                    return self._error(400, "no account selected")
+                return self._json(200,
+                                  {"auto_sync": store.set_auto_sync(enabled, account)})
             elif path == "/api/sync":
                 account = self.account or db.current_account()
                 if not account:

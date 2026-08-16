@@ -5,7 +5,7 @@ what lets the rules be tested without a database.
 """
 import math
 import re
-from datetime import date
+from datetime import date, datetime, timezone
 
 from .. import db
 from . import session, settings
@@ -233,3 +233,43 @@ def set_reflection(day, text, account=None):
             "ON CONFLICT(date) DO UPDATE SET text=excluded.text, "
             "updated_at=excluded.updated_at", (day, body))
     return body
+
+
+# ── per-account dashboard preferences ────────────────────────────────────
+# db.get_meta/set_meta run against the process-global database. The dashboard
+# serves several accounts from one process, so these take the account
+# explicitly and never touch the global handle.
+
+def _pref(key, account=None, default=None):
+    with db.connect(account) as conn:
+        row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    return row["value"] if row else default
+
+
+def _set_pref(key, value, account=None):
+    with db.connect(account) as conn:
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, str(value)))
+    return value
+
+
+def auto_sync(account=None) -> bool:
+    return _pref("dash_auto_sync", account, "0") == "1"
+
+
+def set_auto_sync(enabled, account=None) -> bool:
+    _set_pref("dash_auto_sync", "1" if enabled else "0", account)
+    return bool(enabled)
+
+
+def last_sync(account=None):
+    return _pref("dash_last_sync", account, None)
+
+
+def mark_synced(account=None) -> str:
+    """Stamp when this account last pulled from the broker, so an auto-sync
+    on page load can decline to hit Robinhood again seconds later."""
+    return _set_pref("dash_last_sync", datetime.now(timezone.utc)
+                     .replace(microsecond=0).isoformat(), account)
