@@ -43,8 +43,7 @@
     const rulesForm = document.querySelector('#rules-form');
     Object.keys(d.defaults).forEach(key => {
       const wrap = document.createElement('label');
-      wrap.style.display = 'block';
-      wrap.style.margin = '.5rem 0';
+      wrap.className = 'rule-row';
       const span = document.createElement('span');
       span.textContent = key + (d.overrides[key] ? ' (changed ' + d.overrides[key] + ')' : '');
       const input = document.createElement('input');

@@ -210,6 +210,27 @@ main[data-locked="1"]::after {
   background:#18222E; }
 .cal .day.selected { border-color:var(--ink); box-shadow:0 0 0 1px var(--ink) inset; }
 
+/* ── settings ───────────────────────────────────────────────────────────── */
+/* Rule keys are constants (DAILY_STOP_HARD) — set them in mono so they read
+   as identifiers, and give every row the same rhythm. */
+.rule-row { display:block; margin:.75rem 0; }
+#rules-form label > span { display:block; font-family:var(--mono);
+  font-size:.72rem; letter-spacing:.04em; color:var(--ink2); margin-bottom:.3rem; }
+#rules-form input { width:100%; max-width:14rem; }
+#rules-form br { display:none; }
+.panel-row { display:flex; align-items:center; gap:.4rem; padding:.2rem 0; }
+.panel-row label { flex:1; display:flex; align-items:center; gap:.45rem;
+  font-family:var(--mono); font-size:.8rem; color:var(--ink2); cursor:pointer; }
+.panel-row label:hover { color:var(--ink); }
+.panel-row button { padding:.15rem .5rem; line-height:1.2; min-width:2rem; }
+.panel-row button:disabled { opacity:.3; cursor:default; }
+#panel-lists h3 { font-size:.72rem; letter-spacing:.14em; text-transform:uppercase;
+  color:var(--mut); margin:1.1rem 0 .4rem; }
+#panel-lists > div:first-child h3 { margin-top:0; }
+#accounts .row, #accounts > div { display:flex; align-items:center; gap:.6rem;
+  padding:.25rem 0; }
+.warning { color:var(--ink2); font-size:.82rem; }
+
 /* ── notes and reflection ───────────────────────────────────────────────── */
 .notecell { font-family:var(--sans); font-size:.8rem; color:var(--ink2);
   max-width:26rem; cursor:pointer; line-height:1.45;
