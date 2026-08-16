@@ -1,84 +1,190 @@
-/* Design tokens copied verbatim from reports/build_risk_card.py so the
-   printable risk card and this dashboard share one palette. The report
-   builders (build_risk_card.py, build_edge_report.py) emit standalone HTML
-   files with no server behind them — they cannot link this stylesheet, so
-   the tokens are duplicated instead of shared. If you change a value here,
-   mirror the change in reports/build_risk_card.py, and vice versa. */
+/* Dark-only by decision. This dashboard is used at 6:30am in a dark room and
+   under stress; a light palette was a compromise for a mode nobody here runs.
+   The printable risk card (reports/build_risk_card.py) keeps its own LIGHT
+   tokens because it is printed on paper — the two palettes are deliberately
+   no longer mirrored. Do not "fix" the divergence. */
 :root {
-  --bg:#F4F7F5; --surf:#FFFFFF; --line:#DDE5E1; --ink:#12211D; --ink2:#3E524C;
-  --mut:#6B7F79; --gain:#00A184; --loss:#C93B22; --ref:#6E6AD6; --zero:#E6ECE9;
-  --warn:#B0821F;
+  /* ground */
+  --bg:#06090D; --bg2:#0A0F15; --surf:#0E141C; --surf2:#131B25;
+  --line:#1C2733; --line2:#2A3A4B;
+  /* ink — white, because the whole point is legibility under stress */
+  --ink:#FFFFFF; --ink2:#A9BACB; --mut:#6B7E92;
+  /* semantics */
+  --gain:#22E5A8; --loss:#FF4A55; --warn:#FFB020; --ref:#8B7CFF;
+  --zero:#131B25;
   --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;
   --sans:system-ui,-apple-system,"Segoe UI",sans-serif;
+  --ease:cubic-bezier(.2,.7,.3,1);
+  --fast:140ms; --med:260ms; --slow:520ms;
 }
-@media (prefers-color-scheme:dark) { :root {
-  --bg:#0D1412; --surf:#141D1A; --line:#243330; --ink:#E6EFEB; --ink2:#B4C6C0;
-  --mut:#7E938C; --zero:#1B2724;
-}}
 
 * { box-sizing: border-box; }
-body { margin:0; background:var(--bg); color:var(--ink); font-family:var(--sans); }
-header.top { display:flex; gap:1rem; align-items:center; padding:.75rem 1.25rem;
-  border-bottom:1px solid var(--line); background:var(--surf); }
-header.top nav a { color:var(--ink2); text-decoration:none; margin-right:1rem; }
-header.top nav a.on { color:var(--ink); font-weight:600; }
-.banner { padding:.5rem 1.25rem; background:var(--warn); color:#fff; font-size:.85rem; }
+html { color-scheme: dark; }
+body {
+  margin:0; color:var(--ink); font-family:var(--sans);
+  background:
+    radial-gradient(120vw 80vh at 50% -20vh, #101A24 0%, transparent 60%),
+    linear-gradient(180deg, var(--bg2) 0%, var(--bg) 55%);
+  background-attachment: fixed; min-height:100vh;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ── chrome ─────────────────────────────────────────────────────────────── */
+header.top {
+  display:flex; gap:1.25rem; align-items:center; padding:.85rem 1.5rem;
+  border-bottom:1px solid var(--line);
+  background:rgba(10,15,21,.72); backdrop-filter:blur(14px);
+  position:sticky; top:0; z-index:20;
+}
+header.top strong { letter-spacing:.14em; text-transform:uppercase;
+  font-size:.78rem; font-weight:700; }
+header.top nav { display:flex; gap:.25rem; flex:1; }
+header.top nav a {
+  position:relative; color:var(--mut); text-decoration:none; font-size:.82rem;
+  padding:.35rem .6rem; border-radius:7px; letter-spacing:.02em;
+  transition:color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+header.top nav a:hover { color:var(--ink); background:var(--surf2); }
+header.top nav a.on { color:var(--ink); font-weight:600; background:var(--surf2); }
+header.top nav a.on::after {
+  content:""; position:absolute; left:.6rem; right:.6rem; bottom:-.85rem;
+  height:2px; background:var(--ink); border-radius:2px;
+}
+#acct { color:var(--mut); font-size:.78rem; }
+
+/* ── banners ────────────────────────────────────────────────────────────── */
+.banner { padding:.55rem 1.5rem; background:var(--warn); color:#0A0F15;
+  font-size:.85rem; font-weight:600; }
 /* Quiet strip for passive, data-provenance notices (e.g. "never
    reconciled") — must not compete visually with a live behavioural
    advisory or the hard-stop lock. Thin border, muted text, no fill. */
-.banner.quiet { background:var(--zero); color:var(--ink2);
-  border-left:3px solid var(--warn); padding:.4rem 1.25rem; font-size:.8rem; }
+.banner.quiet { background:var(--surf); color:var(--ink2); font-weight:400;
+  border-left:3px solid var(--warn); padding:.45rem 1.5rem; font-size:.8rem; }
 /* Cap-breach summary: a fact about one trade that already happened — the
    lightest of the three risk messages (cap breach < advisory < lock).
    Same quiet strip language as the reconciliation notice, but keyed to
    --loss so it still reads as loss-related, never mistaken for the amber
    advisory or the solid red lock. */
-.note { padding:.4rem 1.25rem; font-size:.8rem; background:var(--zero);
+.note { padding:.45rem 1.5rem; font-size:.8rem; background:var(--surf);
   color:var(--ink2); border-left:3px solid var(--loss); }
-main { padding:1.25rem; display:grid; gap:1rem;
-  grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); }
-.panel { background:var(--surf); border:1px solid var(--line);
-  border-radius:10px; padding:1rem; }
-.panel h2 { margin:0 0 .5rem; font-size:.7rem; letter-spacing:.08em;
-  text-transform:uppercase; color:var(--mut); font-weight:600; }
+
+/* ── layout ─────────────────────────────────────────────────────────────── */
+main { padding:1.5rem; display:grid; gap:1rem;
+  grid-template-columns:repeat(auto-fit,minmax(280px,1fr));
+  max-width:1400px; margin:0 auto; }
+.panel {
+  background:linear-gradient(180deg, var(--surf2) 0%, var(--surf) 100%);
+  border:1px solid var(--line); border-radius:14px; padding:1.1rem;
+  box-shadow:0 1px 0 rgba(255,255,255,.03) inset, 0 8px 24px rgba(0,0,0,.35);
+  transition:border-color var(--med) var(--ease), transform var(--med) var(--ease),
+             box-shadow var(--med) var(--ease);
+}
+.panel:hover { border-color:var(--line2); transform:translateY(-2px);
+  box-shadow:0 1px 0 rgba(255,255,255,.05) inset, 0 14px 34px rgba(0,0,0,.45); }
+.panel h2 { margin:0 0 .65rem; font-size:.68rem; letter-spacing:.14em;
+  text-transform:uppercase; color:var(--mut); font-weight:700; }
+
+/* Entrance: panels rise in sequence. `order` and `display` are owned by the
+   server-rendered {{PANEL_STYLE}} block and are never touched here. */
+@keyframes panel-in { from { opacity:0; transform:translateY(10px); } }
+.panel { animation:panel-in var(--slow) var(--ease) both; }
+main > .panel:nth-child(1) { animation-delay:0ms; }
+main > .panel:nth-child(2) { animation-delay:45ms; }
+main > .panel:nth-child(3) { animation-delay:90ms; }
+main > .panel:nth-child(4) { animation-delay:135ms; }
+main > .panel:nth-child(5) { animation-delay:180ms; }
+main > .panel:nth-child(6) { animation-delay:225ms; }
+main > .panel:nth-child(7) { animation-delay:270ms; }
+main > .panel:nth-child(n+8) { animation-delay:315ms; }
+
+/* ── numbers ────────────────────────────────────────────────────────────── */
 .num { font-family:var(--mono); font-variant-numeric:tabular-nums; }
-.big { font-size:2.5rem; font-weight:700; }
-.gain { color:var(--gain); } .loss { color:var(--loss); }
+.big { font-size:2.6rem; font-weight:700; letter-spacing:-.02em; line-height:1.1; }
+.gain { color:var(--gain); }
+.loss { color:var(--loss); }
+.flat { color:var(--ink2); }
+.big.gain { text-shadow:0 0 28px rgba(34,229,168,.28); }
+.big.loss { text-shadow:0 0 28px rgba(255,74,85,.28); }
+/* A number that just changed gets one quick lift, so a fill you did not
+   expect cannot slide past you. Presentation only — dash.js decides when. */
+@keyframes num-flash { 0% { transform:scale(1); } 35% { transform:scale(1.055); } }
+.flash { animation:num-flash 420ms var(--ease); }
+
 .state-ok    { border-color:var(--line); }
-.state-warn  { border-color:var(--warn); box-shadow:0 0 0 2px var(--warn) inset; }
-.state-lock  { border-color:var(--loss); box-shadow:0 0 0 3px var(--loss) inset; }
+.state-warn  { border-color:var(--warn); box-shadow:0 0 0 1px var(--warn) inset,
+  0 0 26px rgba(255,176,32,.14); }
+.state-lock  { border-color:var(--loss); box-shadow:0 0 0 1px var(--loss) inset,
+  0 0 30px rgba(255,74,85,.2); }
+
+/* ── tables ─────────────────────────────────────────────────────────────── */
 table { width:100%; border-collapse:collapse; font-family:var(--mono); font-size:.85rem; }
-td, th { padding:.35rem .5rem; border-bottom:1px solid var(--line); text-align:left; }
-tr.synced td { color:var(--mut); }
+td, th { padding:.45rem .5rem; border-bottom:1px solid var(--line); text-align:left; }
+th { color:var(--mut); font-weight:600; font-size:.72rem; letter-spacing:.06em;
+  text-transform:uppercase; }
+tbody tr { transition:background var(--fast) var(--ease); }
+tbody tr:hover { background:rgba(255,255,255,.025); }
+tbody tr:last-child td { border-bottom:none; }
+tr.synced td { color:var(--ink2); }
 /* Empty state: an explanation, not data. Muted, no border, never a number. */
 td.empty { color:var(--ink2); border-bottom:none; font-family:var(--sans);
-  font-size:.8rem; padding:.5rem; }
+  font-size:.8rem; padding:.5rem; line-height:1.5; }
 /* Per-trade cap breach: a fact about a single row, not a gate. A thin
    accent on the row plus a small outlined chip — deliberately far short of
    the lock's filled, inset treatment so a breach never trains the trader
    to tune out a "red block" the way the lock's does. */
 tr.over-cap td:first-child { box-shadow: inset 3px 0 0 var(--loss); }
-.chip { display:inline-block; margin-left:.4rem; padding:.05rem .4rem;
-  border-radius:4px; font-size:.7rem; font-weight:600; line-height:1.4; }
-.chip.cap { border:1px solid var(--loss); color:var(--loss); background:transparent; }
-button { font:inherit; padding:.45rem .8rem; border-radius:6px;
-  border:1px solid var(--line); background:var(--surf); color:var(--ink); cursor:pointer; }
-button.danger { border-color:var(--loss); color:var(--loss); }
-input, select, textarea { font:inherit; padding:.4rem; border-radius:6px;
-  border:1px solid var(--line); background:var(--bg); color:var(--ink); }
+.chip { display:inline-block; margin-left:.4rem; padding:.05rem .45rem;
+  border-radius:999px; font-size:.68rem; font-weight:700; line-height:1.5;
+  letter-spacing:.04em; text-transform:uppercase; }
+.chip.cap { border:1px solid var(--loss); color:var(--loss); background:rgba(255,74,85,.08); }
+
+/* ── controls ───────────────────────────────────────────────────────────── */
+button { font:inherit; font-size:.85rem; padding:.5rem .9rem; border-radius:9px;
+  border:1px solid var(--line2); background:var(--surf2); color:var(--ink);
+  cursor:pointer; transition:background var(--fast) var(--ease),
+  border-color var(--fast) var(--ease), transform var(--fast) var(--ease); }
+button:hover { background:#1A2532; border-color:#3A4E63; }
+button:active { transform:translateY(1px); }
+button.danger { border-color:var(--loss); color:var(--loss);
+  background:rgba(255,74,85,.07); }
+button.danger:hover { background:rgba(255,74,85,.14); }
+input, select, textarea { font:inherit; font-size:.85rem; padding:.5rem .6rem;
+  border-radius:9px; border:1px solid var(--line); background:var(--bg);
+  color:var(--ink); transition:border-color var(--fast) var(--ease),
+  box-shadow var(--fast) var(--ease); }
+input::placeholder, textarea::placeholder { color:var(--mut); }
+input:focus, select:focus, textarea:focus, button:focus-visible, a:focus-visible {
+  outline:none; border-color:var(--ref);
+  box-shadow:0 0 0 3px rgba(139,124,255,.22); }
 .hidden { display:none; }
 
-/* live view — day P&L must be legible at a glance under stress. */
-#pnl .big { font-size:3.5rem; }
+/* ── live view ──────────────────────────────────────────────────────────── */
+/* Day P&L must be legible at a glance under stress. */
+#pnl .big { font-size:3.6rem; }
 main[data-locked="1"] { position: relative; }
 main[data-locked="1"]::before {
-  content: "LOCKED"; position: fixed; top: .5rem; right: 1.25rem;
-  background: var(--loss); color: #fff; font-weight: 700; letter-spacing: .05em;
-  padding: .35rem .75rem; border-radius: 6px; font-size: .8rem; z-index: 10;
+  content: "LOCKED"; position: fixed; top: .85rem; right: 1.5rem;
+  background: var(--loss); color: #fff; font-weight: 800; letter-spacing: .12em;
+  padding: .35rem .8rem; border-radius: 999px; font-size: .72rem; z-index: 30;
+  box-shadow: 0 0 24px rgba(255,74,85,.5);
 }
-#lockout { border-color: var(--loss); box-shadow: 0 0 0 3px var(--loss) inset; }
+/* The hard stop, made impossible to miss: the whole viewport breathes red.
+   Fixed, non-interactive overlay — it never intercepts a click, and it is
+   bound to the lock state alone, so it can never fire on an ordinary loss. */
+@keyframes lock-pulse {
+  0%, 100% { box-shadow: inset 0 0 0 2px rgba(255,74,85,.28),
+                         inset 0 0 60px rgba(255,74,85,.10); }
+  50%      { box-shadow: inset 0 0 0 3px rgba(255,74,85,.85),
+                         inset 0 0 130px rgba(255,74,85,.34); }
+}
+main[data-locked="1"]::after {
+  content:""; position:fixed; inset:0; pointer-events:none; z-index:25;
+  animation:lock-pulse 2s var(--ease) infinite;
+}
+#lockout { border-color: var(--loss);
+  box-shadow: 0 0 0 1px var(--loss) inset, 0 0 40px rgba(255,74,85,.22); }
 #advisory { background: var(--warn); }
-#stepaway { font-weight: 600; }
+#stepaway { font-weight: 700; color:var(--warn); }
 
 /* live view — panel-specific grid rules only. These set grid-column, never
    `order` or `display` — the server-rendered {{PANEL_STYLE}} block owns
@@ -86,14 +192,119 @@ main[data-locked="1"]::before {
 #trades, #lockout { grid-column: 1 / -1; }
 #trades { overflow-x: auto; }
 #entry { grid-column: span 2; }
+#entry form { display:flex; gap:.5rem; flex-wrap:wrap; }
 #trades td.actions { white-space: nowrap; }
-#trades td.actions button { padding: .2rem .45rem; font-size: .8rem; }
+#trades td.actions button { padding: .25rem .5rem; font-size: .78rem; }
+#lockout textarea { width:100%; margin:.5rem 0; }
 
-/* calendar grid for the review view — the panel takes the full row so the
-   grid of day cells has room to wrap instead of running off the edge. */
-#calendar { grid-column: 1 / -1; }
-.cal { display:grid; grid-template-columns:repeat(auto-fill,minmax(72px,1fr));
-  gap:.25rem; overflow-x:auto; }
-.cal .day { padding:.4rem; border-radius:6px; background:var(--zero);
-  font-family:var(--mono); font-size:.75rem; text-align:center; }
-.cal .day.selected { box-shadow: 0 0 0 2px var(--ink2) inset; }
+/* ── calendar ───────────────────────────────────────────────────────────── */
+#calendar, #cal_month { grid-column: 1 / -1; }
+.cal { display:grid; grid-template-columns:repeat(auto-fill,minmax(78px,1fr));
+  gap:.35rem; }
+.cal .day { padding:.5rem .4rem; border-radius:9px; background:var(--surf2);
+  border:1px solid var(--line); font-family:var(--mono); font-size:.72rem;
+  text-align:center; color:var(--ink); text-decoration:none; display:block;
+  transition:transform var(--fast) var(--ease), border-color var(--fast) var(--ease),
+             background var(--fast) var(--ease); }
+.cal .day:hover { transform:translateY(-2px); border-color:var(--line2);
+  background:#18222E; }
+.cal .day.selected { border-color:var(--ink); box-shadow:0 0 0 1px var(--ink) inset; }
+
+/* ── calendar view ──────────────────────────────────────────────────────── */
+.cal-meta { display:flex; gap:1.25rem; flex-wrap:wrap; margin-top:.6rem;
+  color:var(--ink2); font-size:.82rem; }
+.cal-nav { display:flex; gap:.5rem; margin-bottom:.75rem; }
+.mnav { color:var(--ink2); text-decoration:none; font-size:.78rem;
+  padding:.3rem .6rem; border:1px solid var(--line); border-radius:8px;
+  background:var(--surf2);
+  transition:color var(--fast) var(--ease), border-color var(--fast) var(--ease),
+             transform var(--fast) var(--ease); }
+.mnav:hover { color:var(--ink); border-color:var(--line2); transform:translateY(-1px); }
+.cal-dow, .cal-grid { display:grid; grid-template-columns:repeat(7,1fr); gap:.4rem; }
+.cal-dow { margin-bottom:.4rem; }
+.cal-dow span { font-size:.64rem; letter-spacing:.12em; text-transform:uppercase;
+  color:var(--mut); text-align:center; }
+.cal-grid .cell {
+  min-height:72px; padding:.45rem .5rem; border-radius:11px;
+  border:1px solid var(--line); background:var(--surf2);
+  display:flex; flex-direction:column; gap:.15rem; text-decoration:none;
+  color:var(--ink); position:relative; overflow:hidden;
+  transition:transform var(--med) var(--ease), border-color var(--med) var(--ease),
+             box-shadow var(--med) var(--ease); }
+a.cell:hover { transform:translateY(-3px) scale(1.02); border-color:var(--line2);
+  box-shadow:0 12px 28px rgba(0,0,0,.5); z-index:2; }
+.cal-grid .cell.pad { opacity:.28; }
+.cal-grid .cell.flatday { background:var(--surf); }
+.cal-grid .dnum { font-size:.7rem; color:var(--mut); font-family:var(--mono); }
+.cal-grid .dval { font-size:.9rem; font-weight:700; }
+.cal-grid .dn { font-size:.62rem; color:var(--mut); margin-top:auto; }
+/* Traded days are tinted by outcome — the month reads as a shape before you
+   read a single number. */
+.cal-grid .cell.gain { border-color:rgba(34,229,168,.35);
+  background:linear-gradient(180deg, rgba(34,229,168,.14), var(--surf2)); }
+.cal-grid .cell.gain .dval { color:var(--gain); }
+.cal-grid .cell.loss { border-color:rgba(255,74,85,.35);
+  background:linear-gradient(180deg, rgba(255,74,85,.14), var(--surf2)); }
+.cal-grid .cell.loss .dval { color:var(--loss); }
+.cal-grid .cell.flat { border-color:var(--line2); }
+.cal-grid .cell.flat .dval { color:var(--ink2); }
+.cal-grid .cell.today { box-shadow:0 0 0 1px var(--ink) inset; }
+.cal-grid .cell.today .dnum { color:var(--ink); font-weight:700; }
+
+/* ── intro view ─────────────────────────────────────────────────────────── */
+main.prose { display:block; max-width:900px; }
+main.prose .panel { margin-bottom:1rem; }
+.hero h1 { font-size:1.9rem; line-height:1.15; letter-spacing:-.02em; margin:.2rem 0 .6rem; }
+.lede { color:var(--ink2); font-size:1rem; line-height:1.65; margin:0; max-width:62ch; }
+.lede.sm { font-size:.88rem; margin-bottom:.9rem; }
+main.prose p { color:var(--ink2); line-height:1.65; }
+main.prose em { color:var(--ink); font-style:normal; font-weight:600; }
+main.prose a { color:var(--ref); }
+.foot { font-size:.8rem; color:var(--mut); margin-bottom:0; }
+
+.steps { display:grid; gap:.75rem; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); }
+.step { display:block; text-decoration:none; padding:.9rem; border-radius:11px;
+  border:1px solid var(--line); background:var(--surf2); color:var(--ink);
+  transition:transform var(--med) var(--ease), border-color var(--med) var(--ease),
+             box-shadow var(--med) var(--ease); }
+.step:hover { transform:translateY(-3px); border-color:var(--line2);
+  box-shadow:0 14px 30px rgba(0,0,0,.45); }
+.stepnum { font-family:var(--mono); font-size:.68rem; color:var(--ref);
+  letter-spacing:.1em; display:block; margin-bottom:.3rem; }
+.step strong { display:block; font-size:.95rem; letter-spacing:.02em;
+  text-transform:lowercase; margin-bottom:.35rem; }
+.step p { font-size:.82rem; margin:0; }
+
+.signals { display:grid; gap:.75rem; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); }
+.sig { padding:.9rem; border-radius:11px; background:var(--surf2);
+  border:1px solid var(--line); border-left-width:3px; }
+.sig strong { display:block; font-size:.9rem; margin-bottom:.25rem; }
+.sig .sigwhen { display:block; font-size:.72rem; color:var(--mut); margin-bottom:.5rem; }
+.sig p { font-size:.82rem; margin:0; }
+.sig-cap  { border-left-color:var(--loss); }
+.sig-adv  { border-left-color:var(--warn); }
+.sig-lock { border-left-color:var(--loss);
+  background:linear-gradient(180deg, rgba(255,74,85,.10), var(--surf2)); }
+
+.glossary { margin:0; display:grid; grid-template-columns:max-content 1fr;
+  gap:.45rem 1.25rem; align-items:baseline; }
+.glossary dt { font-family:var(--mono); font-size:.8rem; color:var(--ink);
+  font-weight:700; }
+.glossary dd { margin:0; color:var(--ink2); font-size:.86rem; line-height:1.55; }
+@media (max-width:620px) {
+  .glossary { grid-template-columns:1fr; gap:.15rem; }
+  .glossary dd { margin-bottom:.6rem; }
+}
+
+/* ── motion is optional ─────────────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration:.001ms !important; animation-iteration-count:1 !important;
+    transition-duration:.001ms !important;
+  }
+  /* The lock must still read as locked without motion. */
+  main[data-locked="1"]::after {
+    box-shadow: inset 0 0 0 3px rgba(255,74,85,.85),
+                inset 0 0 130px rgba(255,74,85,.34);
+  }
+}

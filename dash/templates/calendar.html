@@ -1,0 +1,102 @@
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Calendar — trading journal</title>
+  <link rel="stylesheet" href="/static/dash.css">
+  {{PANEL_STYLE}}
+  <meta name="csrf" content="{{CSRF}}">
+</head>
+<body>
+  <header class="top">
+    <strong>journal</strong>
+    <nav><a href="/intro">intro</a><a href="/">preflight</a><a href="/live">live</a>
+         <a href="/calendar" class="on">calendar</a><a href="/review">review</a>
+         <a href="/settings">settings</a></nav>
+    <span id="acct" class="num"></span>
+  </header>
+  <div id="unreconciled" class="banner quiet hidden">
+    This account has never been reconciled against the broker. Numbers are unverified.
+  </div>
+  <main>
+    <section class="panel" id="cal_summary"><h2>month</h2>
+      <div class="big num" id="cs-pnl"></div>
+      <div class="cal-meta">
+        <span><span class="num" id="cs-days"></span> <span id="cs-days-word"></span></span>
+        <span><span class="num gain" id="cs-green"></span> green ·
+              <span class="num loss" id="cs-red"></span> red</span>
+        <span>best <span class="num" id="cs-best"></span> ·
+              worst <span class="num" id="cs-worst"></span></span>
+      </div>
+    </section>
+    <section class="panel" id="cal_month">
+      <h2><span id="cm-label"></span></h2>
+      <div class="cal-nav">
+        <a class="mnav" id="cm-prev">← prev</a>
+        <a class="mnav" id="cm-today">this month</a>
+        <a class="mnav" id="cm-next">next →</a>
+      </div>
+      <div class="cal-dow">
+        <span>mon</span><span>tue</span><span>wed</span><span>thu</span>
+        <span>fri</span><span>sat</span><span>sun</span>
+      </div>
+      <div class="cal-grid" id="cm-grid"></div>
+    </section>
+  </main>
+  <script id="data" type="application/json">{{DATA}}</script>
+  <script src="/static/dash.js"></script>
+  <script>
+    document.querySelector('#unreconciled').classList.toggle('hidden', !!DASH.DATA.header.reconciled_through);
+    const d = DASH.DATA;
+    const t = d.totals;
+
+    const pnlEl = document.querySelector('#cs-pnl');
+    pnlEl.textContent = DASH.money(t.pnl);
+    pnlEl.className = 'big num ' + DASH.cls(t.pnl);
+    document.querySelector('#cs-days').textContent = t.days;
+    document.querySelector('#cs-days-word').textContent =
+      t.days === 1 ? 'day traded' : 'days traded';
+    document.querySelector('#cs-green').textContent = t.green;
+    document.querySelector('#cs-red').textContent = t.red;
+    // best/worst are coloured by their own sign — in a losing month the best
+    // day is still a loss, and painting it green would say otherwise.
+    [['#cs-best', t.best], ['#cs-worst', t.worst]].forEach(([sel, v]) => {
+      const el = document.querySelector(sel);
+      el.textContent = v === null ? '—' : DASH.money(v);
+      el.className = 'num ' + (v === null ? 'flat' : DASH.cls(v));
+    });
+
+    document.querySelector('#cm-label').textContent = d.label;
+    document.querySelector('#cm-prev').href = '/calendar?month=' + d.prev;
+    document.querySelector('#cm-next').href = '/calendar?month=' + d.next;
+    document.querySelector('#cm-today').href = '/calendar';
+
+    // A cell links to that day's review only when there is something to
+    // review. Padding days and untraded days stay inert on purpose.
+    const grid = document.querySelector('#cm-grid');
+    d.weeks.forEach(week => week.forEach(c => {
+      const traded = c.pnl !== null;
+      const cell = document.createElement(traded ? 'a' : 'div');
+      if (traded) cell.href = '/review?day=' + c.date;
+      cell.className = 'cell'
+        + (c.in_month ? '' : ' pad')
+        + (c.is_today ? ' today' : '')
+        + (traded ? ' ' + DASH.cls(c.pnl) : ' flatday');
+      const num = document.createElement('span');
+      num.className = 'dnum';
+      num.textContent = c.day;
+      const val = document.createElement('span');
+      val.className = 'dval num';
+      val.textContent = traded ? DASH.money(c.pnl) : '';
+      cell.appendChild(num);
+      cell.appendChild(val);
+      if (traded) {
+        const n = document.createElement('span');
+        n.className = 'dn';
+        n.textContent = c.trades + (c.trades === 1 ? ' trade' : ' trades');
+        cell.appendChild(n);
+      }
+      grid.appendChild(cell);
+    }));
+  </script>
+</body>
+</html>

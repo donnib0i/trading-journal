@@ -69,6 +69,11 @@ def enforce_token_permissions():
 def free_port(start: int) -> int:
     for port in range(start, start + 50):
         with socket.socket() as s:
+            # SO_REUSEADDR, because HTTPServer sets it too. Without it a
+            # socket still in TIME_WAIT from the previous run reads as busy
+            # and the dashboard silently moves to the next port — the URL
+            # you had open stops working after every restart.
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 s.bind(("127.0.0.1", port))
                 return port
@@ -198,6 +203,11 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             raise ValueError("day must be YYYY-MM-DD")
 
+    def _month_param(self):
+        """?month=YYYY-MM, or None. Validation lives in views.calendar."""
+        return (parse_qs(urlparse(self.path).query, keep_blank_values=True)
+                .get("month") or [None])[0]
+
     # ── GET ──────────────────────────────────────────────────────────────
     def do_GET(self):
         path = self.path.split("?")[0]
@@ -226,6 +236,16 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/review":
                 ctx = views.review(self.account, day)
                 page = "review.html"
+            elif path == "/calendar":
+                try:
+                    ctx = views.calendar(self.account, self._month_param())
+                except ValueError as exc:
+                    return self._error(400, str(exc))
+                page = "calendar.html"
+            elif path == "/intro":
+                ctx = {"header": views.header(self.account),
+                       "values": settings.all_values(self.account)}
+                page = "intro.html"
             elif path == "/settings":
                 ctx = {"header": views.header(self.account),
                        "values": settings.all_values(self.account),

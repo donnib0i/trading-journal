@@ -212,3 +212,51 @@ def test_free_port_skips_a_busy_one():
     busy = s.getsockname()[1]
     assert server.free_port(busy) != busy
     s.close()
+
+
+def test_calendar_and_intro_render(live_server):
+    _, base = live_server
+    for path in ("/intro", "/calendar", "/calendar?month=2026-08"):
+        with urllib.request.urlopen(base + path, timeout=5) as r:
+            assert r.status == 200, path
+            body = r.read().decode()
+        assert "<title>" in body
+
+
+def test_calendar_rejects_a_bad_month(live_server):
+    _, base = live_server
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        urllib.request.urlopen(base + "/calendar?month=nope", timeout=5)
+    assert exc.value.code == 400
+
+
+def test_every_page_links_the_whole_nav(live_server):
+    """A view you cannot reach from the other views does not exist."""
+    _, base = live_server
+    for path in ("/intro", "/", "/live", "/calendar", "/review", "/settings"):
+        with urllib.request.urlopen(base + path, timeout=5) as r:
+            body = r.read().decode()
+        for target in ('href="/intro"', 'href="/"', 'href="/live"',
+                       'href="/calendar"', 'href="/review"', 'href="/settings"'):
+            assert target in body, f"{path} is missing {target}"
+
+
+def test_restart_keeps_the_same_port(monkeypatch, tmp_path):
+    """A port left in TIME_WAIT by the previous run must not push the
+    dashboard onto a new URL — the bookmark has to keep working."""
+    monkeypatch.setattr(db, "_db_dir", lambda: tmp_path)
+    monkeypatch.setattr(db, "_registry_path", lambda: tmp_path / "accounts.json")
+    db.register_account("999999999", "test")
+    db.activate("999999999")
+    monkeypatch.setattr(server, "enforce_token_permissions", lambda: None)
+
+    port = server.free_port(8899)
+    httpd = server.make_server("999999999", port)
+    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t.start()
+    urllib.request.urlopen(f"http://127.0.0.1:{port}/live", timeout=5).read()
+    httpd.shutdown()
+    httpd.server_close()
+
+    assert server.free_port(port) == port, "restart moved to a different port"
+    server.make_server("999999999", port).server_close()

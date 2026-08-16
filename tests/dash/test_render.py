@@ -18,16 +18,16 @@ def acct(tmp_path, monkeypatch):
     return "999999999"
 
 
-@pytest.mark.parametrize("page", ["preflight.html", "live.html",
-                                  "review.html", "settings.html"])
+@pytest.mark.parametrize("page", ["preflight.html", "live.html", "calendar.html",
+                                  "review.html", "settings.html", "intro.html"])
 def test_template_has_data_and_csrf_placeholders(page):
     text = (server.TEMPLATES / page).read_text()
     assert "{{DATA}}" in text, f"{page} must receive its view model"
     assert "{{CSRF}}" in text, f"{page} must receive the CSRF token"
 
 
-@pytest.mark.parametrize("page", ["preflight.html", "live.html",
-                                  "review.html", "settings.html"])
+@pytest.mark.parametrize("page", ["preflight.html", "live.html", "calendar.html",
+                                  "review.html", "settings.html", "intro.html"])
 def test_template_loads_no_external_assets(page):
     """No CDN, no fonts, no telemetry — nothing about the P&L leaves the box.
 
@@ -41,8 +41,8 @@ def test_template_loads_no_external_assets(page):
         assert url.startswith("/static/"), f"{page} loads external asset {url}"
 
 
-@pytest.mark.parametrize("page", ["preflight.html", "live.html",
-                                  "review.html", "settings.html"])
+@pytest.mark.parametrize("page", ["preflight.html", "live.html", "calendar.html",
+                                  "review.html", "settings.html", "intro.html"])
 def test_no_absolute_urls_anywhere(page):
     """Belt and braces: no scheme-bearing or protocol-relative URL in any
     attribute, which is what an external request would actually look like."""
@@ -55,6 +55,7 @@ def test_no_absolute_urls_anywhere(page):
 @pytest.mark.parametrize("page,expected", [
     ("preflight.html", "/live"), ("live.html", "/review"),
     ("review.html", "/settings"), ("settings.html", "/"),
+    ("calendar.html", "/review"), ("intro.html", "/calendar"),
 ])
 def test_nav_uses_real_links(page, expected):
     """Nav must work with keyboard, middle-click, and a broken dash.js."""
@@ -68,10 +69,25 @@ def test_rendered_data_is_valid_json(acct):
     assert json.loads(blob)["day"] == "2026-08-10"
 
 
-def test_css_defines_both_themes():
-    css = (server.STATIC / "dash.css").read_text()
-    assert "--gain:#00A184" in css.replace(" ", "")
-    assert "prefers-color-scheme:dark" in css.replace(" ", "")
+def test_css_is_dark_only_and_high_contrast():
+    """One committed dark look. Body text is pure white — the old dark mode
+    dimmed it to #E6EFEB and numbers read as grey on black."""
+    css = (server.STATIC / "dash.css").read_text().replace(" ", "")
+    assert "prefers-color-scheme" not in css, "no light-mode branch survives"
+    assert "--ink:#FFFFFF" in css, "body text must be pure white"
+
+
+def test_lock_pulse_is_defined_and_bound_to_the_lock():
+    """The whole viewport breathes red when the hard stop trips — and only then."""
+    css = (server.STATIC / "dash.css").read_text().replace(" ", "")
+    assert "@keyframeslock-pulse" in css
+    assert 'main[data-locked="1"]::after' in css
+    assert "pointer-events:none" in css, "the glow must never eat a click"
+
+
+def test_motion_is_optional():
+    css = (server.STATIC / "dash.css").read_text().replace(" ", "")
+    assert "prefers-reduced-motion:reduce" in css
 
 
 def test_js_does_no_pnl_arithmetic():

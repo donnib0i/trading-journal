@@ -61,6 +61,62 @@ def test_review_honours_an_explicit_day(acct):
     assert [t["symbol"] for t in v["session_strip"]][:2] == ["GLD", "SPY"]
 
 
+def test_calendar_is_a_month_grid(acct):
+    v = views.calendar(account=acct, month="2026-08")
+    assert v["month"] == "2026-08"
+    assert v["label"] == "August 2026"
+    assert v["prev"] == "2026-07" and v["next"] == "2026-09"
+    assert all(len(week) == 7 for week in v["weeks"]), "weeks are Mon–Sun rows"
+    assert v["weeks"][0][0]["weekday"] == 0, "weeks start on Monday"
+
+
+def test_calendar_cells_carry_the_days_pnl(acct):
+    v = views.calendar(account=acct, month="2026-08")
+    cells = {c["date"]: c for week in v["weeks"] for c in week if c["in_month"]}
+    assert cells["2026-08-10"]["pnl"] == -57.0
+    assert cells["2026-08-10"]["trades"] == 2
+    assert cells["2026-08-11"]["pnl"] is None, "a day with no session is blank, not 0"
+
+
+def test_calendar_pads_with_out_of_month_cells(acct):
+    """The grid stays rectangular; padding days are marked, never clickable."""
+    v = views.calendar(account=acct, month="2026-08")
+    pad = [c for week in v["weeks"] for c in week if not c["in_month"]]
+    assert pad, "August 2026 starts on a Saturday — there is padding"
+    assert all(c["pnl"] is None for c in pad)
+
+
+def test_calendar_ignores_sessions_with_no_trades(acct):
+    """A sync can leave a session row with zero trades. That is a day you did
+    not trade — it must not colour the grid or count toward the month."""
+    with db.connect(acct) as conn:
+        conn.execute("INSERT INTO sessions (date, total_pnl, trade_count) "
+                     "VALUES ('2026-08-14', 0, 0)")
+    v = views.calendar(account=acct, month="2026-08")
+    cell = next(c for week in v["weeks"] for c in week if c["date"] == "2026-08-14")
+    assert cell["pnl"] is None
+    assert v["totals"]["days"] == 1, "the empty session is not a traded day"
+    assert v["totals"]["best"] != 0
+
+
+def test_calendar_totals_summarise_the_month(acct):
+    v = views.calendar(account=acct, month="2026-08")
+    assert v["totals"]["pnl"] == -57.0
+    assert v["totals"]["days"] == 1
+    assert v["totals"]["red"] == 1 and v["totals"]["green"] == 0
+
+
+def test_calendar_defaults_to_the_month_of_today(acct):
+    v = views.calendar(account=acct)
+    from datetime import date
+    assert v["month"] == date.today().strftime("%Y-%m")
+
+
+def test_calendar_rejects_a_bad_month(acct):
+    with pytest.raises(ValueError):
+        views.calendar(account=acct, month="2026-13")
+
+
 def test_header_lists_registered_accounts(acct):
     h = views.header(account=acct)
     assert any(a["number"] == acct for a in h["accounts"])

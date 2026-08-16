@@ -3,6 +3,7 @@
 Returns plain dicts, never HTML. When this becomes a hosted app these shapes
 are the API responses unchanged; only the templates get thrown away.
 """
+import calendar as _calendar
 from datetime import date, timedelta
 
 from .. import db, patterns as patterns_mod, quant, rules
@@ -21,6 +22,7 @@ def _week_start(day):
 PANELS = {
     "preflight": ["risk_budget", "week", "month", "patterns", "overrides"],
     "live":      ["pnl", "counter", "streak", "entry", "trades"],
+    "calendar":  ["cal_summary", "cal_month"],
     "review":    ["verdict", "calendar", "tilt", "stop_sim",
                   "by_decision", "by_symbol", "session_strip"],
 }
@@ -123,6 +125,77 @@ def live(account=None, day=None):
                     "cap": vals["PER_TRADE_CAP"],
                     "max_trades": vals["MAX_TRADES_DAY"]},
         "layout": layout("live", account),
+    }
+
+
+def _shift_month(month, delta):
+    y, m = int(month[:4]), int(month[5:7])
+    m += delta
+    y, m = y + (m - 1) // 12, (m - 1) % 12 + 1
+    return f"{y:04d}-{m:02d}"
+
+
+def calendar(account=None, month=None):
+    """A month of trading days as a Mon–Sun grid.
+
+    A day with no session carries pnl=None, not 0 — "did not trade" and
+    "traded to flat" are different facts and must not render alike.
+    """
+    month = month or date.today().strftime("%Y-%m")
+    try:
+        year, mon = int(month[:4]), int(month[5:7])
+        date(year, mon, 1)
+        if len(month) != 7 or month[4] != "-":
+            raise ValueError
+    except (ValueError, IndexError):
+        raise ValueError("month must be YYYY-MM")
+
+    with db.connect(account) as conn:
+        rows = conn.execute(
+            "SELECT date, total_pnl, trade_count FROM sessions "
+            "WHERE strftime('%Y-%m', date) = ? AND trade_count > 0", (month,)
+        ).fetchall()
+    sessions = {r["date"]: r for r in rows}
+    today = date.today().isoformat()
+
+    weeks = []
+    for week in _calendar.Calendar(firstweekday=0).monthdatescalendar(year, mon):
+        row = []
+        for d in week:
+            iso = d.isoformat()
+            s = sessions.get(iso)
+            in_month = d.month == mon
+            row.append({
+                "date": iso,
+                "day": d.day,
+                "weekday": d.weekday(),
+                "in_month": in_month,
+                "is_today": iso == today,
+                "pnl": round(s["total_pnl"], 2) if (s and in_month) else None,
+                "trades": s["trade_count"] if (s and in_month) else 0,
+            })
+        weeks.append(row)
+
+    # A session row with no trades is a day you didn't trade — the query
+    # above already drops those, so `rows` is exactly the traded days.
+    pnls = [r["total_pnl"] for r in rows]
+    totals = {
+        "pnl": round(sum(pnls), 2),
+        "days": len(rows),
+        "green": sum(1 for p in pnls if p > 0),
+        "red": sum(1 for p in pnls if p < 0),
+        "best": round(max(pnls), 2) if pnls else None,
+        "worst": round(min(pnls), 2) if pnls else None,
+    }
+    return {
+        "account": header(account)["account"],
+        "month": month,
+        "label": f"{_calendar.month_name[mon]} {year}",
+        "prev": _shift_month(month, -1),
+        "next": _shift_month(month, 1),
+        "weeks": weeks,
+        "totals": totals,
+        "layout": layout("calendar", account),
     }
 
 

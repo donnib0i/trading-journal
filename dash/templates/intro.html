@@ -1,0 +1,144 @@
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Intro — trading journal</title>
+  <link rel="stylesheet" href="/static/dash.css">
+  <meta name="csrf" content="{{CSRF}}">
+</head>
+<body>
+  <header class="top">
+    <strong>journal</strong>
+    <nav><a href="/intro" class="on">intro</a><a href="/">preflight</a><a href="/live">live</a>
+         <a href="/calendar">calendar</a><a href="/review">review</a>
+         <a href="/settings">settings</a></nav>
+    <span id="acct" class="num"></span>
+  </header>
+  <main class="prose">
+    <section class="panel hero">
+      <h1>This is a discipline engine, not a P&amp;L tracker.</h1>
+      <p class="lede">The numbers are the easy part. This exists because the
+         problem was never reading the market — it was stopping. Every screen
+         here is built around one question: <em>should you still be trading
+         right now?</em></p>
+    </section>
+
+    <section class="panel">
+      <h2>the loop</h2>
+      <div class="steps">
+        <a class="step" href="/">
+          <span class="stepnum">01</span>
+          <strong>preflight</strong>
+          <p>Before the open. Your risk budget for the session, where the week
+             and month stand against target, and the behavioural patterns the
+             engine has caught you repeating. Read it, then trade.</p>
+        </a>
+        <a class="step" href="/live">
+          <span class="stepnum">02</span>
+          <strong>live</strong>
+          <p>During the session. Log each decision as it closes. Day P&amp;L,
+             decision count and losing streak stay in front of you, and the
+             rules fire on their own — advisory, then lock.</p>
+        </a>
+        <a class="step" href="/calendar">
+          <span class="stepnum">03</span>
+          <strong>calendar</strong>
+          <p>The month as a shape. Green and red days at a glance, so a bad
+             week is something you see coming instead of something you total
+             up afterwards. Click any day to review it.</p>
+        </a>
+        <a class="step" href="/review">
+          <span class="stepnum">04</span>
+          <strong>review</strong>
+          <p>After the close. Whether the edge is real, whether you tilt, and
+             what a tighter stop would have saved you. This is the screen that
+             changes next week's behaviour.</p>
+        </a>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>the three risk signals</h2>
+      <p class="lede sm">They escalate deliberately. If everything shouted, you'd
+         learn to ignore all of it.</p>
+      <div class="signals">
+        <div class="sig sig-cap">
+          <strong>cap breach</strong>
+          <span class="sigwhen">one trade lost more than <span class="num" id="s-cap"></span></span>
+          <p>A fact about a trade that already happened. Thin red accent on the
+             row, small chip. No gate — you are still trading.</p>
+        </div>
+        <div class="sig sig-adv">
+          <strong>advisory</strong>
+          <span class="sigwhen">two losses in a row · past <span class="num" id="s-max"></span> decisions · soft stop <span class="num" id="s-soft"></span></span>
+          <p>Amber banner, and a 15-minute step-away timer on the losing
+             streak. A pause, not a stop. You choose.</p>
+        </div>
+        <div class="sig sig-lock">
+          <strong>hard stop</strong>
+          <span class="sigwhen">day P&amp;L reached <span class="num" id="s-hard"></span></span>
+          <p>The screen breathes red and entry is gated. Overriding is possible
+             and costs you a written reason, which is filed and shown back to
+             you in preflight. The day is over.</p>
+        </div>
+      </div>
+      <p class="foot">Those thresholds are this account's live settings, not
+         examples — change them in <a href="/settings">settings</a>.</p>
+    </section>
+
+    <section class="panel">
+      <h2>what the review numbers mean</h2>
+      <dl class="glossary">
+        <dt>win rate</dt>
+        <dd>Share of graded decisions that made money. On its own it means
+            almost nothing — a 70% win rate with a 0.4 payoff still bleeds.</dd>
+        <dt>payoff</dt>
+        <dd>Average win divided by average loss. Win rate and payoff only mean
+            something together.</dd>
+        <dt>edge</dt>
+        <dd>How far above or below breakeven those two put you, in percentage
+            points. Negative edge means the system pays you to stop.</dd>
+        <dt>p(edge&gt;0)</dt>
+        <dd>Probability the edge is real rather than noise, given how few
+            decisions you have. Low p on a good-looking win rate means
+            "not enough data yet", not "you're good".</dd>
+        <dt>tilt</dt>
+        <dd>Whether wins and losses cluster instead of falling randomly, plus
+            your win rate immediately after a win versus after a loss. A big
+            gap after losses is revenge trading, measured.</dd>
+        <dt>stop simulation</dt>
+        <dd>What the same trades would have totalled under a tighter per-trade
+            loss cap. The delta column is money the cap would have saved.</dd>
+        <dt>by decision #</dt>
+        <dd>Expectancy by how deep into the session you were. This is where
+            overtrading shows up: the late rows go negative.</dd>
+        <dt>by symbol</dt>
+        <dd>Win rate per ticker — withheld until a symbol has enough graded
+            decisions to say anything honest, so it is often empty.</dd>
+      </dl>
+    </section>
+
+    <section class="panel">
+      <h2>where your data lives</h2>
+      <p>Everything is a SQLite database file on this machine, one per account —
+         trades, sessions, rule overrides, panel layout, your notes and daily
+         reflections. Nothing is stored in the browser, and nothing is sent
+         anywhere.</p>
+      <p>The server binds to <span class="num">127.0.0.1</span> only: it is not
+         reachable from your network, and every write requires a CSRF token
+         issued to this page. Trades pulled from Robinhood are marked
+         <em>synced</em> and cannot be hand-edited — re-sync to correct them.
+         Manual trades stay editable.</p>
+    </section>
+  </main>
+  <script id="data" type="application/json">{{DATA}}</script>
+  <script src="/static/dash.js"></script>
+  <script>
+    const v = DASH.DATA.values;
+    const abs = n => '$' + Math.abs(n).toFixed(0);
+    document.querySelector('#s-cap').textContent = abs(v.PER_TRADE_CAP);
+    document.querySelector('#s-max').textContent = v.MAX_TRADES_DAY;
+    document.querySelector('#s-soft').textContent = '-' + abs(v.DAILY_STOP_SOFT);
+    document.querySelector('#s-hard').textContent = '-' + abs(v.DAILY_STOP_HARD);
+  </script>
+</body>
+</html>
