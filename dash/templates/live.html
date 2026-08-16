@@ -38,7 +38,8 @@
       <button class="danger" id="override">override anyway</button>
     </section>
     <section class="panel" id="trades"><h2>today</h2>
-      <table><thead><tr><th>#</th><th>sym</th><th>side</th><th>P&amp;L</th><th></th></tr></thead>
+      <table><thead><tr><th>#</th><th>sym</th><th>side</th><th>P&amp;L</th>
+        <th>note</th><th></th></tr></thead>
       <tbody></tbody></table></section>
   </main>
   <script id="data" type="application/json">{{DATA}}</script>
@@ -51,7 +52,8 @@
       const f = new FormData(e.target);
       try {
         const r = await DASH.post('/api/trade', {
-          symbol: f.get('symbol'), side: f.get('side'), pnl: parseFloat(f.get('pnl'))
+          symbol: f.get('symbol'), side: f.get('side'),
+          pnl: parseFloat(f.get('pnl')), day: DASH.DATA.day
         });
         DASH.renderLive(r);
         e.target.reset();
@@ -61,11 +63,12 @@
     document.querySelector('#override').addEventListener('click', async () => {
       const reason = document.querySelector('#reason').value.trim();
       if (!reason) { alert('type a reason — it goes in your review'); return; }
-      DASH.renderLive(await DASH.post('/api/override', {reason}));
+      DASH.renderLive(await DASH.post('/api/override', {reason, day: DASH.DATA.day}));
     });
+    DASH.bindNoteEditing(document.querySelector('#trades'), DASH.renderLive);
     document.querySelector('#trades').addEventListener('click', async e => {
       const del = e.target.dataset.del;
-      if (del) { DASH.renderLive(await DASH.post(`/api/trade/${del}/delete`, {})); return; }
+      if (del) { DASH.renderLive(await DASH.post(`/api/trade/${del}/delete`, {day: DASH.DATA.day})); return; }
       const edit = e.target.dataset.edit;
       if (!edit) return;
       const row = e.target.closest('tr');
@@ -75,7 +78,7 @@
       if (pnl === null) return;
       try {
         DASH.renderLive(await DASH.post(`/api/trade/${edit}`, {
-          symbol: t.symbol, side: t.side, pnl: parseFloat(pnl)
+          symbol: t.symbol, side: t.side, pnl: parseFloat(pnl), day: DASH.DATA.day
         }));
       } catch (err) { alert(err.message); }
     });

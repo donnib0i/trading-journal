@@ -293,6 +293,15 @@ class Handler(BaseHTTPRequestHandler):
                 store.edit_trade(int(path.rsplit("/", 1)[1]), body.get("symbol"),
                                  body.get("side"), body.get("pnl"),
                                  account=self.account)
+            elif re.fullmatch(r"/api/trade/\d+/note", path):
+                # Answers with {state, trades} like every other trade write,
+                # so the caller re-renders from one response.
+                store.set_trade_note(int(path.split("/")[3]),
+                                     body.get("note"), account=self.account)
+            elif path == "/api/reflection":
+                text = store.set_reflection(day, body.get("text"),
+                                            account=self.account)
+                return self._json(200, {"text": text})
             elif re.fullmatch(r"/api/trade/\d+/delete", path):
                 store.delete_trade(int(path.split("/")[3]), account=self.account)
             elif path == "/api/override":
@@ -314,6 +323,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(400, "unknown account")
                 Handler.account = target
                 db.activate(target)
+                db.ensure_schema(target)
                 # Both keys are written for consistency with cli.py's own switch
                 # handlers. Note they land in this account's OWN database, while
                 # a fresh CLI process reads last_account from the default one —
@@ -366,4 +376,8 @@ class Handler(BaseHTTPRequestHandler):
 def make_server(account, port):
     enforce_token_permissions()
     Handler.account = account
+    # Once, at startup: an account whose database predates a table (notes,
+    # reflections) would otherwise 500 on the first read of that table.
+    if account:
+        db.ensure_schema(account)
     return HTTPServer(("127.0.0.1", port), Handler)

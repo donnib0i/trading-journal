@@ -208,6 +208,17 @@ def init_db(account_number: Optional[str] = None) -> None:
         conn.executescript(_SCHEMA_SQL)
 
 
+def ensure_schema(account_number: Optional[str] = None) -> None:
+    """Bring an existing database up to the current schema.
+
+    connect() only runs _SCHEMA_SQL when it creates the file, so a database
+    written before a table existed never grows it. Every statement is CREATE
+    TABLE IF NOT EXISTS, so this is safe to call on any file — but it takes a
+    write lock, so call it once at startup, not per request.
+    """
+    init_db(account_number)
+
+
 _SCHEMA_SQL = """
         CREATE TABLE IF NOT EXISTS sessions (
             id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -291,6 +302,24 @@ _SCHEMA_SQL = """
             decision_count INTEGER NOT NULL DEFAULT 0,
             streak         INTEGER NOT NULL DEFAULT 0,
             updated_at     TEXT DEFAULT (datetime('now'))
+        );
+
+        -- Your own note on a trade: the setup, what you saw, why you took it.
+        -- Deliberately NOT trades.notes — that column carries provenance
+        -- ("order:…" marks a broker-synced fill, which is_synced() keys on),
+        -- so writing a human note there would make a synced trade look
+        -- manual and hand-editable.
+        CREATE TABLE IF NOT EXISTS trade_notes (
+            trade_id   INTEGER PRIMARY KEY REFERENCES trades(id),
+            note       TEXT NOT NULL DEFAULT '',
+            updated_at TEXT DEFAULT (datetime('now'))
+        );
+
+        -- One end-of-day writeup per session date.
+        CREATE TABLE IF NOT EXISTS reflections (
+            date       TEXT PRIMARY KEY,
+            text       TEXT NOT NULL DEFAULT '',
+            updated_at TEXT DEFAULT (datetime('now'))
         );
 
         -- Every time a hard lock fired, and whether it was overridden.

@@ -24,7 +24,7 @@ PANELS = {
     "live":      ["pnl", "counter", "streak", "entry", "trades"],
     "calendar":  ["cal_summary", "cal_month"],
     "review":    ["verdict", "calendar", "tilt", "stop_sim",
-                  "by_decision", "by_symbol", "session_strip"],
+                  "by_decision", "by_symbol", "session_strip", "reflection"],
 }
 
 
@@ -208,6 +208,7 @@ def review(account=None, day=None):
         "is_today": day == _today(),
         "report": report,
         "session_strip": store.day_trades(day, account),
+        "reflection": store.reflection(day, account),
         "daily": report["daily"],
         "layout": layout("review", account),
     }

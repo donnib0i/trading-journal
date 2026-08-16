@@ -155,3 +155,79 @@ def test_session_row_is_created_once_under_repeated_calls(acct):
     with db.connect(acct) as conn:
         n = conn.execute("SELECT COUNT(*) AS c FROM sessions WHERE date=?", (DAY,)).fetchone()["c"]
     assert n == 1
+
+
+# ── notes and reflections ────────────────────────────────────────────────
+
+def test_note_saves_and_comes_back_on_the_trade(acct):
+    store.add_manual_trade("2026-08-10", "SPY", "call", -25.0, account=acct)
+    tid = store.day_trades("2026-08-10", account=acct)[0]["id"]
+    store.set_trade_note(tid, "  gap fill, entered too early  ", account=acct)
+    assert store.day_trades("2026-08-10", account=acct)[0]["note"] == \
+        "gap fill, entered too early"
+
+
+def test_note_can_be_written_on_a_synced_trade_without_unsyncing_it(acct):
+    """The note lives in its own table precisely so provenance survives."""
+    with db.connect(acct) as conn:
+        sid = conn.execute("INSERT INTO sessions (date) VALUES ('2026-08-11')").lastrowid
+        tid = conn.execute(
+            "INSERT INTO trades (session_id, symbol, side, pnl, notes) "
+            "VALUES (?,'SPY','call',-10,'order:abc')", (sid,)).lastrowid
+    store.set_trade_note(tid, "chased it", account=acct)
+    t = store.day_trades("2026-08-11", account=acct)[0]
+    assert t["note"] == "chased it"
+    assert t["synced"] is True, "a note must not make a synced trade editable"
+
+
+def test_note_is_replaced_not_appended(acct):
+    store.add_manual_trade("2026-08-10", "SPY", "call", -25.0, account=acct)
+    tid = store.day_trades("2026-08-10", account=acct)[0]["id"]
+    store.set_trade_note(tid, "first", account=acct)
+    store.set_trade_note(tid, "second", account=acct)
+    assert store.day_trades("2026-08-10", account=acct)[0]["note"] == "second"
+
+
+def test_empty_note_clears_it(acct):
+    store.add_manual_trade("2026-08-10", "SPY", "call", -25.0, account=acct)
+    tid = store.day_trades("2026-08-10", account=acct)[0]["id"]
+    store.set_trade_note(tid, "something", account=acct)
+    store.set_trade_note(tid, "   ", account=acct)
+    assert store.day_trades("2026-08-10", account=acct)[0]["note"] == ""
+
+
+def test_note_on_an_unknown_trade_is_rejected(acct):
+    with pytest.raises(ValueError):
+        store.set_trade_note(999999, "ghost", account=acct)
+
+
+def test_note_length_is_bounded(acct):
+    store.add_manual_trade("2026-08-10", "SPY", "call", -25.0, account=acct)
+    tid = store.day_trades("2026-08-10", account=acct)[0]["id"]
+    with pytest.raises(ValueError):
+        store.set_trade_note(tid, "x" * (store.NOTE_LIMIT + 1), account=acct)
+
+
+def test_reflection_round_trips(acct):
+    assert store.reflection("2026-08-10", account=acct) == ""
+    store.set_reflection("2026-08-10", "  overtraded after 2pm  ", account=acct)
+    assert store.reflection("2026-08-10", account=acct) == "overtraded after 2pm"
+    store.set_reflection("2026-08-10", "revised", account=acct)
+    assert store.reflection("2026-08-10", account=acct) == "revised"
+
+
+def test_reflection_needs_a_real_date(acct):
+    with pytest.raises(ValueError):
+        store.set_reflection("not-a-date", "hi", account=acct)
+
+
+def test_ensure_schema_adds_tables_to_an_older_database(acct):
+    """A database written before these tables existed must still gain them."""
+    with db.connect(acct) as conn:
+        conn.execute("DROP TABLE trade_notes")
+        conn.execute("DROP TABLE reflections")
+    db.ensure_schema(acct)
+    with db.connect(acct) as conn:
+        names = {r["name"] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"trade_notes", "reflections"} <= names

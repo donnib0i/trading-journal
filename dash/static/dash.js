@@ -106,11 +106,69 @@ function renderLive(data) {
     if (rowClasses.length) tr.className = rowClasses.join(' ');
     const chip = capRows.has(i)
       ? ' <span class="chip cap" title="past the per-trade cap">over cap</span>' : '';
-    tr.innerHTML = `<td>${i + 1}</td><td>${t.symbol}</td><td>${t.side}</td>` +
+    // Only markup this file authored goes through innerHTML. Every value
+    // that came from a database row — symbol, side, the note — is written
+    // with textContent, so a stored string can never be parsed as markup.
+    tr.innerHTML = '<td class="num"></td><td class="sym"></td><td class="side"></td>' +
       `<td class="${cls(t.pnl)}">${money(t.pnl)}${chip}</td>` +
-      `<td class="actions">${t.synced ? 'synced' : '<button data-edit="' + t.id + '">edit</button>' +
-        '<button class="danger" data-del="' + t.id + '">×</button>'}</td>`;
+      `<td class="notecell" data-note="${Number(t.id)}"></td>` +
+      `<td class="actions">${t.synced ? 'synced' : '<button data-edit="' + Number(t.id) + '">edit</button>' +
+        '<button class="danger" data-del="' + Number(t.id) + '">×</button>'}</td>`;
+    tr.querySelector('td.num').textContent = i + 1;
+    tr.querySelector('td.sym').textContent = t.symbol;
+    tr.querySelector('td.side').textContent = t.side;
+    const cell = tr.querySelector('.notecell');
+    cell.textContent = t.note || '+ note';
+    cell.classList.toggle('placeholder', !t.note);
     tbody.appendChild(tr);
+  });
+}
+
+// Click a note cell to edit it in place. Enter saves, Escape cancels, blur
+// saves — the same three keys every inline editor has, so it needs no
+// explaining. onSaved re-renders whatever view called this.
+function bindNoteEditing(root, onSaved) {
+  root.addEventListener('click', e => {
+    const cell = e.target.closest('.notecell');
+    if (!cell || cell.querySelector('textarea')) return;
+    const id = cell.dataset.note;
+    const current = cell.classList.contains('placeholder') ? '' : cell.textContent;
+    cell.textContent = '';
+    cell.classList.remove('placeholder');
+    const box = document.createElement('textarea');
+    box.className = 'noteedit';
+    box.rows = 2;
+    box.value = current;
+    box.placeholder = 'setup, what you saw, why you took it';
+    cell.appendChild(box);
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+
+    let done = false;
+    const restore = (text) => {
+      cell.textContent = text || '+ note';
+      cell.classList.toggle('placeholder', !text);
+    };
+    const finish = async (save) => {
+      if (done) return;
+      done = true;
+      if (!save) return restore(current);      // Escape: nothing was written
+      try {
+        // The day matters: every trade write answers with {state, trades} for
+        // `day`, and the server defaults it to today. Without this, saving a
+        // note while looking at a past session re-renders the page as today.
+        onSaved(await post(`/api/trade/${id}/note`,
+                           {note: box.value, day: DATA.day}));
+      } catch (err) {
+        alert(err.message);
+        restore(current);
+      }
+    };
+    box.addEventListener('keydown', ev => {
+      if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
+      if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); finish(true); }
+    });
+    box.addEventListener('blur', () => finish(true));
   });
 }
 
@@ -142,4 +200,4 @@ function showAccount() {
 document.addEventListener('DOMContentLoaded', showAccount);
 
 window.DASH = {post, renderLive, startStepAway, emptyNote, setNum, showAccount,
-               DATA, money, cls, pct};
+               bindNoteEditing, DATA, money, cls, pct};

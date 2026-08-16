@@ -5,6 +5,7 @@ what lets the rules be tested without a database.
 """
 import math
 import re
+from datetime import date
 
 from .. import db
 from . import session, settings
@@ -73,13 +74,15 @@ def _session_id(day, account):
 def day_trades(day, account=None):
     with db.connect(account) as conn:
         rows = conn.execute("""
-            SELECT t.id, t.symbol, t.side, t.pnl, t.notes
-            FROM trades t JOIN sessions s ON t.session_id = s.id
+            SELECT t.id, t.symbol, t.side, t.pnl, t.notes, n.note
+            FROM trades t
+            JOIN sessions s ON t.session_id = s.id
+            LEFT JOIN trade_notes n ON n.trade_id = t.id
             WHERE s.date = ?
             ORDER BY t.trade_num, t.id
         """, (day,)).fetchall()
     return [{"id": r["id"], "symbol": r["symbol"], "side": r["side"],
-             "pnl": r["pnl"], "notes": r["notes"] or "",
+             "pnl": r["pnl"], "notes": r["notes"] or "", "note": r["note"] or "",
              "synced": is_synced(r["notes"])} for r in rows]
 
 
@@ -170,3 +173,63 @@ def override_history(days=30, account=None):
             )
         """, (f"-{int(days)} days",)).fetchone()
     return {"count": row["c"], "avg_session_pnl": round(row["avg_pnl"], 2)}
+
+
+# ── notes and reflections ────────────────────────────────────────────────
+# Free text, so the only rules are: it belongs to something that exists, and
+# it cannot be unbounded. Blank clears rather than storing an empty row.
+
+NOTE_LIMIT = 2000
+REFLECTION_LIMIT = 8000
+
+
+def _clean_text(value, limit, what):
+    text = (value or "").strip()
+    if len(text) > limit:
+        raise ValueError(f"{what} is too long (limit {limit} characters)")
+    return text
+
+
+def set_trade_note(trade_id, note, account=None):
+    """Your own note on a trade. Allowed on synced trades — the note lives in
+    trade_notes, so trades.notes keeps carrying broker provenance untouched."""
+    text = _clean_text(note, NOTE_LIMIT, "a note")
+    with db.connect(account) as conn:
+        if not conn.execute("SELECT 1 FROM trades WHERE id=?", (trade_id,)).fetchone():
+            raise ValueError("no such trade")
+        if not text:
+            conn.execute("DELETE FROM trade_notes WHERE trade_id=?", (trade_id,))
+            return ""
+        conn.execute(
+            "INSERT INTO trade_notes (trade_id, note, updated_at) "
+            "VALUES (?, ?, datetime('now')) "
+            "ON CONFLICT(trade_id) DO UPDATE SET note=excluded.note, "
+            "updated_at=excluded.updated_at", (trade_id, text))
+    return text
+
+
+def reflection(day, account=None):
+    with db.connect(account) as conn:
+        row = conn.execute(
+            "SELECT text FROM reflections WHERE date=?", (day,)).fetchone()
+    return row["text"] if row else ""
+
+
+def set_reflection(day, text, account=None):
+    """One writeup per day. The day must be a real date — a typo'd key would
+    silently create a reflection you can never find again."""
+    try:
+        date.fromisoformat(day)
+    except (TypeError, ValueError):
+        raise ValueError("day must be YYYY-MM-DD")
+    body = _clean_text(text, REFLECTION_LIMIT, "a reflection")
+    with db.connect(account) as conn:
+        if not body:
+            conn.execute("DELETE FROM reflections WHERE date=?", (day,))
+            return ""
+        conn.execute(
+            "INSERT INTO reflections (date, text, updated_at) "
+            "VALUES (?, ?, datetime('now')) "
+            "ON CONFLICT(date) DO UPDATE SET text=excluded.text, "
+            "updated_at=excluded.updated_at", (day, body))
+    return body

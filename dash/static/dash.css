@@ -210,6 +210,21 @@ main[data-locked="1"]::after {
   background:#18222E; }
 .cal .day.selected { border-color:var(--ink); box-shadow:0 0 0 1px var(--ink) inset; }
 
+/* ── notes and reflection ───────────────────────────────────────────────── */
+.notecell { font-family:var(--sans); font-size:.8rem; color:var(--ink2);
+  max-width:26rem; cursor:pointer; line-height:1.45;
+  transition:color var(--fast) var(--ease); }
+.notecell.placeholder { color:var(--mut); }
+#trades .notecell:hover { color:var(--ink); }
+#session_strip .notecell { cursor:default; }
+.noteedit { width:100%; min-width:14rem; font-size:.8rem; resize:vertical; }
+/* Both tables carry a note column now, so both need the full row — a note
+   squeezed into a 280px panel wraps to four lines and reads as noise. */
+#reflection, #session_strip { grid-column: 1 / -1; }
+#reflection textarea { width:100%; line-height:1.6; }
+.refbar { display:flex; align-items:center; gap:.75rem; margin-top:.6rem; }
+.saved { font-size:.75rem; color:var(--gain); }
+
 /* ── calendar view ──────────────────────────────────────────────────────── */
 .cal-meta { display:flex; gap:1.25rem; flex-wrap:wrap; margin-top:.6rem;
   color:var(--ink2); font-size:.82rem; }

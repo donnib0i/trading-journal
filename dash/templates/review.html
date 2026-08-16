@@ -53,8 +53,20 @@
          trades. Editing (and the synced/edit/delete controls that go with
          it) belongs on the live view only. -->
     <section class="panel" id="session_strip"><h2>trades — <span id="strip-day"></span></h2>
-      <table><thead><tr><th>#</th><th>sym</th><th>side</th><th>P&amp;L</th></tr></thead>
+      <table><thead><tr><th>#</th><th>sym</th><th>side</th><th>P&amp;L</th>
+        <th>note</th></tr></thead>
       <tbody id="session-strip-body"></tbody></table>
+    </section>
+    <!-- The one thing you write on this page. Notes belong to a trade and are
+         edited live; the reflection belongs to the day and is written here,
+         after you have seen the numbers. -->
+    <section class="panel" id="reflection"><h2>reflection — <span id="ref-day"></span></h2>
+      <textarea id="ref-text" rows="5"
+        placeholder="what worked, what broke, one thing for tomorrow"></textarea>
+      <div class="refbar">
+        <button id="ref-save">save</button>
+        <span id="ref-status" class="saved"></span>
+      </div>
     </section>
   </main>
   <script id="data" type="application/json">{{DATA}}</script>
@@ -142,8 +154,33 @@
       pnlTd.className = 'num ' + DASH.cls(t.pnl);
       pnlTd.textContent = DASH.money(t.pnl);
       tr.appendChild(pnlTd);
+      // Read-only here: notes are written on live, alongside the decision.
+      const noteTd = document.createElement('td');
+      noteTd.className = 'notecell' + (t.note ? '' : ' placeholder');
+      noteTd.textContent = t.note || '—';
+      tr.appendChild(noteTd);
       stripBody.appendChild(tr);
     });
+
+    document.querySelector('#ref-day').textContent = d.day;
+    const refText = document.querySelector('#ref-text');
+    const refStatus = document.querySelector('#ref-status');
+    refText.value = d.reflection || '';
+    let refSaved = refText.value;
+    const saveReflection = async () => {
+      if (refText.value === refSaved) return;
+      try {
+        const r = await DASH.post('/api/reflection', {day: d.day, text: refText.value});
+        refSaved = r.text;
+        refText.value = r.text;
+        refStatus.textContent = 'saved';
+        setTimeout(() => { refStatus.textContent = ''; }, 2000);
+      } catch (err) { alert(err.message); }
+    };
+    document.querySelector('#ref-save').addEventListener('click', saveReflection);
+    // Leaving the box counts as saving — a reflection you typed and navigated
+    // away from should not be lost to a button you didn't notice.
+    refText.addEventListener('blur', saveReflection);
 
     DASH.emptyNote('#stop-sim-body', 'no graded decisions to simulate against yet');
     DASH.emptyNote('#by-decision-body', 'no graded decisions yet');

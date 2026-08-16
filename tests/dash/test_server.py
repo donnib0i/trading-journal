@@ -260,3 +260,44 @@ def test_restart_keeps_the_same_port(monkeypatch, tmp_path):
 
     assert server.free_port(port) == port, "restart moved to a different port"
     server.make_server("999999999", port).server_close()
+
+
+def test_note_and_reflection_round_trip_over_http(live_server):
+    _, base = live_server
+    token = server.CSRF_TOKEN
+    store.add_manual_trade("2026-08-10", "SPY", "call", -25.0, account="999999999")
+    tid = store.day_trades("2026-08-10", account="999999999")[0]["id"]
+
+    r = post(base, f"/api/trade/{tid}/note",
+             {"day": "2026-08-10", "note": "chased the open"}, token, base)
+    body = json.loads(r.read())
+    assert body["trades"][0]["note"] == "chased the open"
+    assert "state" in body, "note writes answer like every other trade write"
+
+    post(base, "/api/reflection", {"day": "2026-08-10", "text": "stopped late"},
+         token, base)
+    assert store.reflection("2026-08-10", account="999999999") == "stopped late"
+
+
+def test_note_write_needs_the_csrf_token(live_server):
+    _, base = live_server
+    store.add_manual_trade("2026-08-10", "SPY", "call", -25.0, account="999999999")
+    tid = store.day_trades("2026-08-10", account="999999999")[0]["id"]
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        post(base, f"/api/trade/{tid}/note", {"note": "nope"})
+    assert exc.value.code == 403
+
+
+def test_trade_writes_answer_for_the_day_they_were_sent_for(live_server):
+    """The live view can show a past session. A write from that page must come
+    back with THAT day's rows, not today's — otherwise saving a note silently
+    repaints the screen as today."""
+    _, base = live_server
+    store.add_manual_trade("2026-08-06", "GLD", "call", 20.0, account="999999999")
+    tid = store.day_trades("2026-08-06", account="999999999")[0]["id"]
+    r = post(base, f"/api/trade/{tid}/note",
+             {"day": "2026-08-06", "note": "gap fill"}, server.CSRF_TOKEN, base)
+    body = json.loads(r.read())
+    assert len(body["trades"]) == 1
+    assert body["trades"][0]["note"] == "gap fill"
+    assert body["state"]["total_pnl"] == 20.0
