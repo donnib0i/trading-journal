@@ -403,6 +403,10 @@ class Handler(BaseHTTPRequestHandler):
                                 "trades": store.day_trades(day, self.account)})
 
     def _save_layout(self, body):
+        # The view is a primary-key column, not free text: an unknown one
+        # writes rows no screen ever reads and layout() silently drops.
+        if body.get("view") not in views.PANELS:
+            raise ValueError("unknown view")
         with db.connect(self.account) as conn:
             for i, panel in enumerate(body.get("panels", [])):
                 conn.execute(

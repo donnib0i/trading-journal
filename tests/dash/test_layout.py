@@ -77,3 +77,27 @@ def test_lockout_survives_a_layout_row_that_tries_to_hide_it(acct):
     assert "lockout" not in [p["panel"] for p in views.layout("live", acct)]
     html = server._render("live.html", views.live(acct))
     assert "#lockout{display:none}" not in html.replace(" ", "")
+
+
+def test_layout_write_rejects_an_unknown_view(acct, monkeypatch):
+    """dash_layout is keyed by view; a junk view would write rows that no
+    screen reads and that layout() silently drops. Reject at the door."""
+    import json, threading, urllib.error, urllib.request
+    from journal.dash import server
+
+    monkeypatch.setattr(server, "enforce_token_permissions", lambda: None)
+    httpd = server.make_server(acct, server.free_port(8899))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_port}"
+    try:
+        req = urllib.request.Request(
+            base + "/api/layout",
+            data=json.dumps({"view": "nope", "panels": []}).encode(),
+            headers={"Content-Type": "application/json",
+                     "X-CSRF-Token": server.CSRF_TOKEN, "Origin": base},
+            method="POST")
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(req, timeout=5)
+        assert exc.value.code == 400
+    finally:
+        httpd.shutdown()
