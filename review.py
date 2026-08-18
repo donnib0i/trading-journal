@@ -11,18 +11,37 @@ from typing import Optional
 import anthropic
 
 from . import db
-from .rules import DAILY_TARGET, DAILY_STOP_HARD, WEEKLY_TARGET, summarize_violations
+from . import rules
+from .rules import (DAILY_TARGET, DAILY_STOP_HARD, DAILY_STOP_SOFT, PER_TRADE_CAP,
+                    WEEKLY_TARGET, MONTHLY_TARGET, MAX_TRADES_DAY,
+                    summarize_violations)
 
 
-SYSTEM_PROMPT = """You are D — Dante's primary AI agent. Dante's trading coach and accountability partner.
+def _rules_brief() -> str:
+    """The rules as they are right now, not as they were when this was written.
 
-Dante's system:
-- Daily target: +$50 → close app, done. No exceptions.
-- Daily stop: -$50 hard (prefer -$35 soft stop)
-- Weekly goal: $250
-- Monthly goal: $1,000
-- Core flaw: stops too late — hits target, keeps going, gives it back
-- March 2026: -$44 on month despite +$366, +$235, +$220 days — gave it all back
+    These constants were recalibrated 2026-08-05 against the real ledger and
+    will move again as the account grows. A coach quoting last quarter's
+    numbers argues with the engine enforcing this quarter's.
+    """
+    daily = ("No daily target — deliberately none. The month is the unit, not "
+             "the day, so 'up money, stop now' is NOT a rule and must never be "
+             "coached as one."
+             if DAILY_TARGET is None else f"Daily target: +${DAILY_TARGET:.0f}")
+    return f"""Dante's system, as configured today:
+- {daily}
+- Daily stop: ${DAILY_STOP_HARD:.0f} hard, ${DAILY_STOP_SOFT:.0f} soft (reassess, not a violation)
+- Per-trade loss cap: ${PER_TRADE_CAP:.0f} — the one rule the data clearly supports
+- Past {MAX_TRADES_DAY} decisions, expectancy has historically gone negative
+- Weekly goal: ${WEEKLY_TARGET:.0f} | Monthly goal: ${MONTHLY_TARGET:.0f}
+- Core flaw: stops too late — gives back what he made
+- March 2026: -$44 on the month despite +$366, +$235, +$220 days"""
+
+
+def system_prompt() -> str:
+    return f"""You are D — Dante's primary AI agent. Dante's trading coach and accountability partner.
+
+{_rules_brief()}
 
 Your voice:
 - Direct. No filler. Lead with the real issue.
@@ -38,7 +57,7 @@ WHAT YOU DID RIGHT:
 [1-3 bullet points — specific things he executed correctly. If nothing, say "Nothing worth noting."]
 
 WHAT YOU DID WRONG:
-[1-3 bullet points — specific mistakes with exact numbers/times. If he hit target then kept trading, state exactly when the target was hit, what trade it was, how much he had, and how much he gave back. If he never hit target, say why the loss happened.]
+[1-3 bullet points — specific mistakes with exact numbers/times. If he ran a winner back down, name the trade he peaked on, what he had, and what he gave back. If a single trade breached the per-trade cap, name it. If he traded past the decision count where expectancy goes negative, say so. Never scold him for continuing while up — there is no daily target.]
 
 NEXT TIME:
 [2-3 bullet points — concrete, actionable rules for next session. Not generic. Based on exactly what went wrong today.]
@@ -92,12 +111,18 @@ def build_context(day: str) -> str:
         elif exit_time:
             timing = f" | @{exit_time}"
 
+        # DAILY_TARGET is None by design. With no target there is no
+        # "after target" rule break — the flag that matters is a single
+        # trade blowing through the per-trade loss cap.
         flag = ""
-        if target_hit_at is None and cumulative >= DAILY_TARGET:
-            target_hit_at = t["trade_num"] or len(trade_lines) + 1
-            flag = "  ← TARGET HIT HERE"
-        elif target_hit_at is not None:
-            flag = "  ← AFTER TARGET (rule break)"
+        if DAILY_TARGET is not None:
+            if target_hit_at is None and cumulative >= DAILY_TARGET:
+                target_hit_at = t["trade_num"] or len(trade_lines) + 1
+                flag = "  ← TARGET HIT HERE"
+            elif target_hit_at is not None:
+                flag = "  ← AFTER TARGET (rule break)"
+        if t["pnl"] <= PER_TRADE_CAP:
+            flag += f"  ← PAST THE ${abs(PER_TRADE_CAP):.0f} PER-TRADE CAP"
 
         trade_lines.append(
             f"  Trade {t['trade_num'] or '?'}: {t['symbol']} {t['side']} | "
@@ -112,6 +137,19 @@ def build_context(day: str) -> str:
         if pnl_given_back > 0 else
         f"Peak P&L: ${peak_pnl:+.2f} | Final: ${cumulative:+.2f}"
     )
+
+    # What he wrote himself. His own words about a trade are better evidence
+    # of intent than anything inferable from the P&L, and the review should
+    # answer them rather than talk past them.
+    with db.get_conn() as conn:
+        note_rows = conn.execute(
+            "SELECT t.trade_num, n.note FROM trade_notes n "
+            "JOIN trades t ON t.id = n.trade_id WHERE t.session_id = ? "
+            "ORDER BY t.trade_num, t.id", (session["id"],)).fetchall()
+        refl_row = conn.execute(
+            "SELECT text FROM reflections WHERE date = ?", (day,)).fetchone()
+    note_lines = [f"  Trade {r['trade_num'] or '?'}: {r['note']}" for r in note_rows]
+    reflection = (refl_row["text"] if refl_row else "") or ""
 
     # violations
     v_text = summarize_violations([
@@ -128,15 +166,21 @@ def build_context(day: str) -> str:
 SESSION: {day}
 Total P&L: ${session['total_pnl']:+.2f}
 Trade count: {session['trade_count']}
-Target hit ($50): {'YES — on trade ' + str(target_hit_at) if target_hit_at else ('YES' if session['target_hit'] else 'NO')}
+Daily rule: there is no daily target by design — do not treat "was up, kept trading" as a rule break
 Stopped correctly: {'YES' if session['stopped_correctly'] else 'NO — RULE BREAK'}
 Hard stop triggered: {'YES' if session['hard_stop_triggered'] else 'no'}
 Hard stop honored: {'YES' if session['hard_stop_honored'] else ('N/A' if not session['hard_stop_triggered'] else 'NO — RULE BREAK')}
 {peak_summary}
 Notes: {session['notes'] or 'none'}
 
-WEEKLY P&L (this week): ${weekly_pnl:+.2f} / $250 target
-MONTHLY P&L ({dt.strftime('%b %Y')}): ${monthly_pnl:+.2f} / $1,000 target
+HIS NOTES ON INDIVIDUAL TRADES:
+{chr(10).join(note_lines) if note_lines else '  none written'}
+
+HIS OWN WRITE-UP OF THE DAY:
+{reflection or '  none written'}
+
+WEEKLY P&L (this week): ${weekly_pnl:+.2f} / ${WEEKLY_TARGET:.0f} target
+MONTHLY P&L ({dt.strftime('%b %Y')}): ${monthly_pnl:+.2f} / ${MONTHLY_TARGET:.0f} target
 
 TRADES (chronological, with running P&L):
 {chr(10).join(trade_lines) if trade_lines else '  (no individual trades logged)'}
@@ -180,7 +224,7 @@ Instructions:
         with client.messages.stream(
             model="claude-sonnet-4-6",
             max_tokens=400,
-            system=SYSTEM_PROMPT,
+            system=system_prompt(),
             messages=[{"role": "user", "content": prompt}],
         ) as stream_obj:
             for text in stream_obj.text_stream:
@@ -192,7 +236,7 @@ Instructions:
         msg = client.messages.create(
             model="claude-sonnet-4-6",
             max_tokens=400,
-            system=SYSTEM_PROMPT,
+            system=system_prompt(),
             messages=[{"role": "user", "content": prompt}],
         )
         return msg.content[0].text
@@ -229,8 +273,8 @@ def generate_preflight(today: str = None) -> str:
 
     prompt = f"""Pre-session briefing for {today}.
 
-Weekly P&L so far: ${weekly_pnl:+.2f} / $250 target
-Monthly P&L: ${monthly_pnl:+.2f} / $1,000 target
+Weekly P&L so far: ${weekly_pnl:+.2f} / ${WEEKLY_TARGET:.0f} target
+Monthly P&L: ${monthly_pnl:+.2f} / ${MONTHLY_TARGET:.0f} target
 
 Recent sessions:
 {recent_lines}
@@ -246,7 +290,7 @@ End with one sentence: what to do if the first trade goes against him."""
     msg = client.messages.create(
         model="claude-sonnet-4-6",
         max_tokens=200,
-        system=SYSTEM_PROMPT,
+        system=system_prompt(),
         messages=[{"role": "user", "content": prompt}],
     )
     return msg.content[0].text
