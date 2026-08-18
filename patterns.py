@@ -90,21 +90,49 @@ def detect_target_then_giveback(sessions: list, min_occurrences: int = 2) -> Lis
     return results
 
 
-def detect_target_hit_then_overtrade(sessions: list, min_occurrences: int = 2) -> List[dict]:
-    """You hit $50, keep trading, give it back."""
+def detect_gave_back_a_winning_day(sessions: list, min_occurrences: int = 2,
+                                   account=None) -> List[dict]:
+    """Ran a day up, then handed it back.
+
+    Replaces detect_target_hit_then_overtrade, which keyed off
+    sessions.target_hit — written from DAILY_TARGET, None since the
+    recalibration, so the flag is always 0 and that detector could never fire.
+    A detector that cannot fire is worse than no detector: it looks like
+    coverage.
+
+    No target is needed to measure this. Walk the day's trades, take the peak
+    running P&L, and compare it to the close. The thresholds come from the
+    per-trade cap — a give-back smaller than one capped loss is noise, not a
+    behaviour.
+    """
+    from .rules import PER_TRADE_CAP
+    floor = abs(PER_TRADE_CAP)
+
     results = []
     bad = []
-
+    worst = 0.0
     for s in sessions:
-        if s["target_hit"] and not s["stopped_correctly"]:
+        peak = 0.0
+        running = 0.0
+        for t in db.get_trades(s["id"], account=account):
+            running = round(running + t["pnl"], 2)
+            peak = max(peak, running)
+        if peak < floor:
+            continue                      # never meaningfully up
+        given = round(peak - running, 2)
+        if given >= floor:
             bad.append(s["date"])
+            worst = max(worst, given)
 
     if len(bad) >= min_occurrences:
         results.append({
-            "key": "target_hit_no_stop",
+            "key": "gave_back_winning_day",
             "description": (
-                f"{len(bad)} sessions where you hit $50 target and kept trading. "
-                f"This is your core problem. The system says stop. You don't stop."
+                f"{len(bad)} sessions where you were up and gave it back — "
+                f"worst was ${worst:.2f} handed back from the day's peak. "
+                f"There is no daily target to stop at, so the question is not "
+                f"'why didn't you quit while up' — it is why the losers after "
+                f"the peak were allowed to run."
             ),
             "dates": bad,
             "severity": "critical",
@@ -236,7 +264,7 @@ def run_pattern_scan(today: str = None, account=None) -> List[dict]:
     all_detected = []
     all_detected += detect_weekday_overtrade(sessions)
     all_detected += detect_target_then_giveback(sessions)
-    all_detected += detect_target_hit_then_overtrade(sessions)
+    all_detected += detect_gave_back_a_winning_day(sessions, account=account)
     all_detected += detect_consecutive_losses(sessions)
     all_detected += detect_revenge_trading(sessions)
     all_detected += detect_monday_fresh_start_fails(sessions)

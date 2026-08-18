@@ -42,7 +42,7 @@ except ImportError:
 from . import db
 from .rules import (
     check_session, DAILY_TARGET, DAILY_STOP_HARD, DAILY_STOP_SOFT,
-    WEEKLY_TARGET, MONTHLY_TARGET, summarize_violations
+    PER_TRADE_CAP, WEEKLY_TARGET, MONTHLY_TARGET, summarize_violations
 )
 from .patterns import run_pattern_scan, get_preflight_warnings
 from . import ingest
@@ -63,7 +63,9 @@ def rule_badge(ok: bool) -> str:
 
 
 def pnl_color(pnl: float) -> str:
-    if pnl >= 50:
+    # The bright-green band used to be the old $50 daily target. With no daily
+    # target, it marks a day at or past the weekly goal's daily pace instead.
+    if pnl >= WEEKLY_TARGET / 5:
         return f"[bold green]+${pnl:.2f}[/bold green]"
     elif pnl > 0:
         return f"[green]+${pnl:.2f}[/green]"
@@ -273,14 +275,13 @@ def log(day):
 
         p(f"  [dim]→ trade added. Running: {pnl_color(running_pnl)}[/dim]")
 
-        # real-time rule alerts
-        if running_pnl >= DAILY_TARGET and not any(
-            t["pnl"] != 0 for t in trades[:-1]
-            if sum(x["pnl"] for x in trades[:trades.index(t)+1]) >= DAILY_TARGET
-        ):
-            p(f"\n  [bold green]⚡ TARGET HIT — ${running_pnl:.2f}. STOP NOW.[/bold green]")
-            p(f"  [dim]System says: close the app. Done for the day.[/dim]\n")
-        elif running_pnl <= DAILY_STOP_HARD:
+        # Real-time rule alerts. There is no daily target to announce —
+        # DAILY_TARGET is None on purpose — so the alerts that fire are the
+        # ones the data supports: the per-trade cap and the daily stops.
+        if pnl <= PER_TRADE_CAP:
+            p(f"\n  [bold red]⚠ THAT TRADE LOST ${abs(pnl):.2f} — past your "
+              f"${abs(PER_TRADE_CAP):.0f} cap.[/bold red]")
+        if running_pnl <= DAILY_STOP_HARD:
             p(f"\n  [bold red]🚨 HARD STOP HIT — ${running_pnl:.2f}. STOP NOW.[/bold red]")
             p(f"  [dim]System says: walk away. No more trades today.[/dim]\n")
         elif running_pnl <= DAILY_STOP_SOFT:
@@ -348,7 +349,7 @@ def add(pnl, symbol, side, entry, exit_t, day, notes):
         day=day,
         total_pnl=new_pnl,
         trade_count=trade_num,
-        target_hit=new_pnl >= DAILY_TARGET,
+        target_hit=DAILY_TARGET is not None and new_pnl >= DAILY_TARGET,
         notes=db.get_session(day)["notes"] if db.get_session(day) else "",
     )
 
@@ -356,9 +357,10 @@ def add(pnl, symbol, side, entry, exit_t, day, notes):
     running_color = pnl_color(new_pnl)
     p(f"[dim]Trade #{trade_num}[/dim]  {symbol.upper()} {side}  {color_pnl}  →  Running: {running_color}")
 
-    if new_pnl >= DAILY_TARGET:
-        p(f"[bold green]⚡ TARGET HIT — +${new_pnl:.2f}. STOP NOW.[/bold green]")
-    elif new_pnl <= DAILY_STOP_HARD:
+    if pnl <= PER_TRADE_CAP:
+        p(f"[bold red]⚠ Past the ${abs(PER_TRADE_CAP):.0f} per-trade cap "
+          f"(${pnl:.2f}).[/bold red]")
+    if new_pnl <= DAILY_STOP_HARD:
         p(f"[bold red]🚨 HARD STOP — ${new_pnl:.2f}. WALK AWAY.[/bold red]")
     elif new_pnl <= DAILY_STOP_SOFT:
         p(f"[yellow]⚠ Soft stop zone. Consider stopping.[/yellow]")
@@ -1213,12 +1215,12 @@ def _print_close(day: str, total_pnl: float, trades: list, running: list, result
         elif exit_time:
             timing = f"  @{exit_time}"
 
+        # No daily target exists, so "after target" is not a thing to flag.
+        # What is worth flagging: a single trade past the per-trade cap, and
+        # the running total reaching the hard stop.
         flag = ""
-        if target_hit_at is None and cum >= DAILY_TARGET:
-            target_hit_at = i
-            flag = "  [bold green]← TARGET[/bold green]"
-        elif target_hit_at is not None:
-            flag = "  [red]← after target[/red]"
+        if t["pnl"] <= PER_TRADE_CAP:
+            flag = f"  [bold red]← PAST ${abs(PER_TRADE_CAP):.0f} CAP[/bold red]"
         elif cum <= DAILY_STOP_HARD:
             flag = "  [bold red]← HARD STOP[/bold red]"
 
@@ -1228,7 +1230,6 @@ def _print_close(day: str, total_pnl: float, trades: list, running: list, result
 
     # rules
     p(f"\n[bold]RULES[/bold]")
-    p(f"  Target (+$50):     {rule_badge(result.target_hit)}")
     p(f"  Stopped correctly: {rule_badge(result.stopped_correctly)}")
     if result.hard_stop_triggered:
         p(f"  Hard stop honored: {rule_badge(result.hard_stop_honored)}")
