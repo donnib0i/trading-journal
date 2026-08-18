@@ -220,15 +220,13 @@ def cli(account_sel):
                 f"Unknown account {account_sel!r}. Known: {known}"
             )
         db.activate(number)
-        db.set_meta("last_account", number)
+        db.set_last_account(number)
         return
 
     # No flag: reopen whatever was used last, so `j stats` is stable between runs.
-    reg = db.load_registry()
-    if len(reg) > 1:
-        last = db.get_meta("last_account", "")
-        if last and last in reg:
-            db.activate(last)
+    last = db.get_last_account()
+    if last:
+        db.activate(last)
 
 
 @cli.command()

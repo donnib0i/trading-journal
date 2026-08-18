@@ -361,6 +361,32 @@ def set_meta(key: str, value: str) -> None:
         )
 
 
+def _last_account_path() -> Path:
+    return _db_dir() / "last_account"
+
+
+def set_last_account(number: str) -> None:
+    """Remember which account the next bare command should reopen.
+
+    Deliberately a file beside the registry, not a meta row: meta lives inside
+    one account's database, and this is a fact about the journal as a whole.
+    Writing it with set_meta() after activate() put it in the account that was
+    just opened, where the next process — reading from the default database —
+    never looked, so `j -A longterm` silently failed to stick.
+    """
+    _last_account_path().write_text(str(number).strip())
+
+
+def get_last_account() -> Optional[str]:
+    """The remembered account, or None if unset or no longer registered."""
+    path = _last_account_path()
+    try:
+        number = path.read_text().strip()
+    except OSError:
+        return None
+    return number if number in load_registry() else None
+
+
 def get_active_account() -> Optional[str]:
     return get_meta("active_account", None)
 

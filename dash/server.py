@@ -346,12 +346,12 @@ class Handler(BaseHTTPRequestHandler):
                 Handler.account = target
                 db.activate(target)
                 db.ensure_schema(target)
-                # Both keys are written for consistency with cli.py's own switch
-                # handlers. Note they land in this account's OWN database, while
-                # a fresh CLI process reads last_account from the default one —
-                # so this does not yet persist the choice across processes.
-                # Tracked as a known gap, not fixed here.
-                db.set_meta("last_account", target)
+                # Switching here also switches what a later `j stats` opens:
+                # last_account lives beside the registry, not inside an account
+                # database, so the choice survives the process. Without this the
+                # dashboard and the CLI silently disagreed about which account
+                # you were looking at.
+                db.set_last_account(target)
                 db.set_active_account(target)
                 return self._json(200, views.header(target))
             elif path == "/api/sync-month":
