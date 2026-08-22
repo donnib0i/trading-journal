@@ -166,7 +166,8 @@ def check_session(
                     violations.append(Violation(
                         rule="HARD_STOP",
                         description=(
-                            f"Hit -${abs(pnl):.2f} on trade {i+1} (hard stop = -$50). "
+                            f"Hit -${abs(pnl):.2f} on trade {i+1} "
+                            f"(hard stop = ${DAILY_STOP_HARD:.0f}). "
                             f"Took {trades_after_stop} more trade(s) after the floor. "
                             f"Final: ${total_pnl:.2f}."
                         ),
@@ -184,8 +185,8 @@ def check_session(
         violations.append(Violation(
             rule="SOFT_STOP",
             description=(
-                f"Ended ${total_pnl:.2f}. Below soft stop zone (-$35). "
-                f"Should have stopped earlier."
+                f"Ended ${total_pnl:.2f}. Past the soft stop "
+                f"(${DAILY_STOP_SOFT:.0f}). Reassess before the next entry."
             ),
             severity="medium",
         ))

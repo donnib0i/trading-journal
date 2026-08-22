@@ -1297,15 +1297,23 @@ def _mini_review(total_pnl: float, trade_count: int, peak: float, giveback: floa
     # ── Scenario: hard stop triggered but not honored ─────────────────────────
     if result.hard_stop_triggered and not result.hard_stop_honored:
         lines.append(f"[bold red]Blew past the hard stop and kept trading. This is the most damaging pattern.[/bold red]")
-        lines.append(f"Ended ${total_pnl:.2f}. Should have closed at -$50, no exceptions.")
-        lines.append("What to do: set a price alert at -$50 P&L so you can't ignore it.")
+        lines.append(f"Ended ${total_pnl:.2f}. Should have closed at "
+                     f"${DAILY_STOP_HARD:.0f}, no exceptions.")
+        lines.append(f"What to do: set a price alert at ${DAILY_STOP_HARD:.0f} "
+                     f"P&L so you can't ignore it.")
         return lines
 
     # ── Scenario: ended in soft stop zone, no hard stop ───────────────────────
-    if total_pnl <= -35 and not result.hard_stop_triggered:
-        lines.append(f"[yellow]Ended ${total_pnl:.2f} — inside the soft stop zone (-$35).[/yellow]")
-        lines.append("Should have stopped a trade earlier. The preferred stop is -$20 to -$35.")
-        lines.append("Check which trade pushed you past -$20 and ask if the setup was still valid at that point.")
+    # Threshold and text both come from the engine. This branch used to
+    # trigger on a hardcoded -35 — it fired on days the rules consider
+    # unremarkable and stayed quiet on the ones they flag.
+    if total_pnl <= DAILY_STOP_SOFT and not result.hard_stop_triggered:
+        lines.append(f"[yellow]Ended ${total_pnl:.2f} — past the soft stop "
+                     f"(${DAILY_STOP_SOFT:.0f}).[/yellow]")
+        lines.append(f"The soft stop is a reassess point, not a violation — but "
+                     f"you carried it to the close instead of stopping there.")
+        lines.append(f"Find the decision that took you through ${DAILY_STOP_SOFT:.0f} "
+                     f"and ask whether the setup was still valid at that point.")
         return lines
 
     # ── Scenario: profitable but overtraded ───────────────────────────────────
