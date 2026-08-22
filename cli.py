@@ -522,7 +522,7 @@ def patterns():
 @click.option("--limit", "-n", default=20, help="Number of sessions to show")
 def history(limit):
     """Show session history with compliance indicators."""
-    sessions = db.get_sessions(limit=limit)
+    sessions = db.get_sessions(limit=limit, traded_only=True)
 
     if not sessions:
         p("[dim]No sessions logged yet.[/dim]")
@@ -536,7 +536,7 @@ def history(limit):
         table.add_column("Date")
         table.add_column("P&L", justify="right")
         table.add_column("Trades", justify="center")
-        table.add_column("Target", justify="center")
+        table.add_column("Clean", justify="center")
         table.add_column("Stopped", justify="center")
         table.add_column("Hard Stop", justify="center")
         table.add_column("Violations")
@@ -546,10 +546,10 @@ def history(limit):
             v_count = len(violations)
             v_text = f"[red]{v_count}[/red]" if v_count > 0 else "[dim]—[/dim]"
 
-            target_badge = "[green]✓[/green]" if s["target_hit"] else "[dim]—[/dim]"
+            clean_badge = ("[green]✓[/green]" if v_count == 0
+                           else "[red]✗[/red]")
             stop_badge = (
-                "[green]✓[/green]" if s["stopped_correctly"]
-                else ("[red]✗[/red]" if s["target_hit"] else "[dim]—[/dim]")
+                "[green]✓[/green]" if s["stopped_correctly"] else "[dim]—[/dim]"
             )
             hs_badge = (
                 "[red]✗ BROKE[/red]" if (s["hard_stop_triggered"] and not s["hard_stop_honored"])
@@ -560,7 +560,7 @@ def history(limit):
                 s["date"],
                 pnl_color(s["total_pnl"]),
                 str(s["trade_count"]),
-                target_badge,
+                clean_badge,
                 stop_badge,
                 hs_badge,
                 v_text,
@@ -568,19 +568,17 @@ def history(limit):
         console.print(table)
     else:
         for s in sessions:
-            icon = "✓" if s["stopped_correctly"] else ("✗" if s["target_hit"] else " ")
+            icon = "✓" if not db.get_violations(s["id"]) else "✗"
             click.echo(f"{s['date']}  {icon}  ${s['total_pnl']:+.2f}  ({s['trade_count']} trades)")
 
     # summary stats
     stats = db.get_compliance_stats(days=30)
     if stats.get("total_sessions"):
         total = stats["total_sessions"]
-        hit = stats.get("targets_hit") or 0
-        stopped = stats.get("stopped_correctly") or 0
+        clean = stats.get("clean_days") or 0
         p(f"\n[bold]30-DAY STATS[/bold]")
-        p(f"  Sessions:        {total}")
-        p(f"  Target days:     {hit}/{total} ({100*hit//total}%)")
-        p(f"  Stopped on time: {stopped}/{hit if hit else 1} ({100*stopped//max(hit,1)}% of target days)")
+        p(f"  Trading days:    {total}")
+        p(f"  Clean days:      {clean}/{total} ({100*clean//total}%)")
         p(f"  Total P&L:       {pnl_color(stats.get('total_pnl') or 0)}")
         p(f"  Avg per day:     {pnl_color(stats.get('avg_pnl') or 0)}")
         p(f"  Best day:        {pnl_color(stats.get('best_day') or 0)}")
@@ -1079,12 +1077,12 @@ def stats(ctx, quant):
         if not s.get("total_sessions"):
             continue
         total = s["total_sessions"]
-        hit = s.get("targets_hit") or 0
-        stopped = s.get("stopped_correctly") or 0
+        clean = s.get("clean_days") or 0
         p(f"\n[bold]{period}[/bold]")
         p(f"  P&L:    {pnl_color(s.get('total_pnl') or 0)}")
-        p(f"  Target days:  {hit}/{total}  ({100*hit//total}%)")
-        p(f"  Rule compliance: {stopped}/{hit if hit else 1} stopped on time")
+        # Clean days, not target days: there is no daily target, and a metric
+        # derived from one could only ever read 0%.
+        p(f"  Clean days:   {clean}/{total}  ({100*clean//total}%)")
 
     # monthly P&L
     from datetime import datetime as _dt

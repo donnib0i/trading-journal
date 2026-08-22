@@ -473,10 +473,18 @@ def get_session(day: str) -> Optional[sqlite3.Row]:
         return conn.execute("SELECT * FROM sessions WHERE date=?", (day,)).fetchone()
 
 
-def get_sessions(limit: int = 30, account=None) -> list:
+def get_sessions(limit: int = 30, account=None, traded_only: bool = False) -> list:
+    """Recent sessions, newest first.
+
+    traded_only drops rows with no trades. A sync can leave an empty session
+    behind, and to anything that scores behaviour — history, patterns, the
+    review's recent-days list — a day you did not trade is not a data point.
+    Callers that genuinely count rows (reconcile) leave it False.
+    """
+    where = "WHERE trade_count > 0 " if traded_only else ""
     with connect(account) as conn:
         return conn.execute(
-            "SELECT * FROM sessions ORDER BY date DESC LIMIT ?", (limit,)
+            f"SELECT * FROM sessions {where}ORDER BY date DESC LIMIT ?", (limit,)
         ).fetchall()
 
 
@@ -637,13 +645,18 @@ def get_compliance_stats(days: int = 30) -> dict:
                 SUM(CASE WHEN stopped_correctly=1 THEN 1 ELSE 0 END) as stopped_correctly,
                 SUM(CASE WHEN hard_stop_triggered=1 THEN 1 ELSE 0 END) as hard_stops_triggered,
                 SUM(CASE WHEN hard_stop_honored=1 THEN 1 ELSE 0 END) as hard_stops_honored,
+                SUM(CASE WHEN NOT EXISTS (
+                    SELECT 1 FROM violations v WHERE v.session_id = sessions.id
+                ) THEN 1 ELSE 0 END) as clean_days,
                 SUM(total_pnl) as total_pnl,
                 AVG(total_pnl) as avg_pnl,
                 MAX(total_pnl) as best_day,
                 MIN(total_pnl) as worst_day,
                 AVG(trade_count) as avg_trades
             FROM sessions
-            WHERE date >= date('now', ?)
+            -- A session row with no trades is a day you did not trade. Sync
+            -- leaves them behind, and counting them deflates every ratio.
+            WHERE trade_count > 0 AND date >= date('now', ?)
         """, (f"-{days} days",)).fetchone()
         return dict(rows) if rows else {}
 

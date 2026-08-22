@@ -256,7 +256,8 @@ def run_pattern_scan(today: str = None, account=None) -> List[dict]:
     Persists found patterns to DB. Returns list of active patterns.
     """
     today = today or date.today().isoformat()
-    sessions = db.get_sessions(limit=60, account=account)
+    sessions = db.get_sessions(limit=60, account=account,
+                               traded_only=True)
 
     if not sessions:
         return []

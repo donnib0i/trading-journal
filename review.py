@@ -85,7 +85,7 @@ def build_context(day: str) -> str:
     monthly_pnl = db.get_monthly_pnl(dt.strftime("%Y-%m"))
 
     # recent sessions for context
-    recent = db.get_sessions(limit=7)
+    recent = db.get_sessions(limit=7, traded_only=True)
     recent_lines = []
     for s in recent:
         icon = "✓" if s["stopped_correctly"] else "✗"
@@ -252,7 +252,7 @@ def generate_preflight(today: str = None) -> str:
     weekly_pnl = db.get_weekly_pnl(week_start)
     monthly_pnl = db.get_monthly_pnl(dt.strftime("%Y-%m"))
     patterns = db.get_active_patterns()
-    recent = db.get_sessions(limit=5)
+    recent = db.get_sessions(limit=5, traded_only=True)
 
     pattern_lines = "\n".join(
         f"  [{p['occurrences']}x] {p['description'][:120]}"
