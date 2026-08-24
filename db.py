@@ -636,12 +636,28 @@ def get_monthly_pnl(year_month: str) -> float:
         return row["total"] if row else 0.0
 
 
-def clean_day_streak(account=None) -> int:
+def is_graded(account=None) -> bool:
+    """Whether this account is compliance-scored.
+
+    The 0DTE rules apply to one account. The long-term and Roth books are
+    stored as pure P&L records — no violations are ever written for them.
+    """
+    number = account or current_account()
+    return bool(load_registry().get(number, {}).get("graded"))
+
+
+def clean_day_streak(account=None) -> Optional[int]:
     """Consecutive most-recent trading days that raised no violations.
+
+    None on an account that is not compliance-scored: no violation is ever
+    written there, so a streak would count every day as clean and report a
+    perfect record that was never actually graded.
 
     Days with no trades are skipped rather than counted or treated as a break:
     a weekend does not earn a clean day, and it does not end a run either.
     """
+    if not is_graded(account):
+        return None
     with connect(account) as conn:
         rows = conn.execute("""
             SELECT id FROM sessions

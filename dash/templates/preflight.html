@@ -75,12 +75,17 @@
     document.querySelector('#month-target').textContent = DASH.money(d.month.target);
 
     // Clean days are what the system scores now — dollars are the outcome.
+    // null means this account is not compliance-graded, which is different
+    // from a streak of zero and must not read as a perfect record.
     const streakEl = document.querySelector('#streak-n');
-    streakEl.textContent = d.clean_streak;
-    streakEl.className = 'big num ' + (d.clean_streak > 0 ? 'gain' : 'flat');
-    document.querySelector('#streak-note').textContent = d.clean_streak
-      ? 'trading days in a row with no violations'
-      : 'the last day you traded raised a violation';
+    const scored = d.clean_streak !== null;
+    streakEl.textContent = scored ? d.clean_streak : '—';
+    streakEl.className = 'big num ' + (scored && d.clean_streak > 0 ? 'gain' : 'flat');
+    document.querySelector('#streak-note').textContent = !scored
+      ? "not scored — this account isn't compliance-graded"
+      : d.clean_streak
+        ? 'trading days in a row with no violations'
+        : 'the last day you traded raised a violation';
 
     const list = document.querySelector('#patterns-list');
     d.patterns.forEach(p => {

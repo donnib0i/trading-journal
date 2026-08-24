@@ -464,7 +464,9 @@ def preflight(day):
     # The metric the system scores: consecutive trading days with no
     # violations. Dollars are the outcome; this is the behaviour.
     streak = db.clean_day_streak()
-    if streak:
+    if streak is None:
+        p(f"  Clean streak: [dim]not scored — this account isn't compliance-graded.[/dim]")
+    elif streak:
         p(f"  Clean streak: [green]{streak} day{'s' if streak != 1 else ''}[/green] "
           f"with no violations — keep it.")
     else:
