@@ -203,7 +203,7 @@ def generate_review(day: str = None, stream: bool = True) -> str:
 
     api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
     if not api_key:
-        return "[ERROR] ANTHROPIC_API_KEY not set. Export it and retry."
+        return ("[dim]D's review needs ANTHROPIC_API_KEY — set it to enable the written review. Everything else in the journal works without it.[/dim]")
 
     context = build_context(day)
     client = anthropic.Anthropic(api_key=api_key)
@@ -267,7 +267,7 @@ def generate_preflight(today: str = None) -> str:
 
     api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
     if not api_key:
-        return "[ERROR] ANTHROPIC_API_KEY not set."
+        return ("[dim]D's assessment needs ANTHROPIC_API_KEY — the numbers and patterns above stand on their own.[/dim]")
 
     client = anthropic.Anthropic(api_key=api_key)
 

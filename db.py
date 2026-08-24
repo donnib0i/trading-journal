@@ -636,6 +636,27 @@ def get_monthly_pnl(year_month: str) -> float:
         return row["total"] if row else 0.0
 
 
+def clean_day_streak(account=None) -> int:
+    """Consecutive most-recent trading days that raised no violations.
+
+    Days with no trades are skipped rather than counted or treated as a break:
+    a weekend does not earn a clean day, and it does not end a run either.
+    """
+    with connect(account) as conn:
+        rows = conn.execute("""
+            SELECT id FROM sessions
+            WHERE trade_count > 0
+            ORDER BY date DESC
+        """).fetchall()
+        streak = 0
+        for row in rows:
+            if conn.execute("SELECT 1 FROM violations WHERE session_id=?",
+                            (row["id"],)).fetchone():
+                break
+            streak += 1
+    return streak
+
+
 def get_compliance_stats(days: int = 30) -> dict:
     with get_conn() as conn:
         rows = conn.execute("""

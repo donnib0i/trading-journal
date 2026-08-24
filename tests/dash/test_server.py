@@ -42,6 +42,7 @@ def test_binds_to_loopback_only(live_server):
     assert httpd.server_address[0] == "127.0.0.1"
 
 
+@pytest.mark.network   # proving unreachability requires trying the address
 def test_not_reachable_on_lan_address(live_server):
     httpd, _ = live_server
     lan = socket.gethostbyname(socket.gethostname())

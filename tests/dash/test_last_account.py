@@ -48,7 +48,7 @@ def test_cli_group_reopens_the_last_account(two_accounts):
     from journal import cli as cli_mod
 
     db.set_last_account("222222222")
-    CliRunner().invoke(cli_mod.cli, ["accounts"])
+    CliRunner().invoke(cli_mod.cli, ["patterns"])
     assert db.DB_PATH.name == db.db_path_for("222222222").name
 
 
@@ -56,7 +56,7 @@ def test_cli_account_flag_records_the_choice(two_accounts):
     from click.testing import CliRunner
     from journal import cli as cli_mod
 
-    CliRunner().invoke(cli_mod.cli, ["-A", "beta", "accounts"])
+    CliRunner().invoke(cli_mod.cli, ["-A", "beta", "patterns"])
     assert db.get_last_account() == "222222222"
 
 

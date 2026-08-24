@@ -461,6 +461,14 @@ def preflight(day):
     p(f"\n[bold]PREFLIGHT — {day}[/bold]")
     p(f"  Weekly:  {pnl_color(weekly_pnl)} / ${WEEKLY_TARGET:.0f}")
     p(f"  Monthly: {pnl_color(monthly_pnl)} / ${MONTHLY_TARGET:.0f}")
+    # The metric the system scores: consecutive trading days with no
+    # violations. Dollars are the outcome; this is the behaviour.
+    streak = db.clean_day_streak()
+    if streak:
+        p(f"  Clean streak: [green]{streak} day{'s' if streak != 1 else ''}[/green] "
+          f"with no violations — keep it.")
+    else:
+        p(f"  Clean streak: [dim]0 — last trading day raised a violation.[/dim]")
 
     if weekly_pnl >= WEEKLY_TARGET:
         p(f"\n[bold red]🛑 WEEKLY TARGET HIT. DO NOT TRADE TODAY.[/bold red]")

@@ -20,7 +20,8 @@ def _week_start(day):
 
 
 PANELS = {
-    "preflight": ["risk_budget", "week", "month", "patterns", "overrides"],
+    "preflight": ["streak", "risk_budget", "week", "month", "patterns",
+                  "overrides"],
     "live":      ["pnl", "counter", "streak", "entry", "trades"],
     "calendar":  ["cal_summary", "cal_month", "cal_history", "cal_alltime"],
     "review":    ["verdict", "calendar", "tilt", "stop_sim",
@@ -105,6 +106,7 @@ def preflight(account=None, day=None):
                  "days_left": max(0, 4 - date.fromisoformat(day).weekday())},
         "month": {"pnl": round(month_pnl, 2), "target": vals["MONTHLY_TARGET"]},
         "patterns": warnings,
+        "clean_streak": db.clean_day_streak(account),
         "overrides": store.override_history(30, account),
         "reconciled_through": h["reconciled_through"],
         "layout": layout("preflight", account),
