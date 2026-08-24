@@ -18,3 +18,6 @@ debug_rh_login.py
 
 # Claude Code worktrees and local state
 .claude/
+
+# Which account the last command used — local state, not shared history
+last_account
