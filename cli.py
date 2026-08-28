@@ -400,6 +400,7 @@ def close(day):
         trade_count=session["trade_count"],
         running_pnl_sequence=running,
         weekly_pnl_before=weekly_before,
+        trades=trades,   # lets the cap see scale-outs as one position
     )
 
     # update session with compliance data

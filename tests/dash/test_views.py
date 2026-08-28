@@ -48,6 +48,31 @@ def test_live_flags_the_cap_breach(acct):
     assert len(v["state"].cap_warnings) == 1
 
 
+def test_live_flags_a_scale_out_past_the_cap(acct):
+    """End to end through the store: three GLD fills, each inside the fill cap,
+    one position $107 down — the 2026-08-28 case from the real ledger."""
+    for pnl in (-75.0, -23.0, -9.0):
+        store.add_manual_trade("2026-08-13", "GLD", "call", pnl, account=acct)
+    v = views.live(account=acct, day="2026-08-13")
+
+    assert len(v["state"].position_warnings) == 1
+    w = v["state"].position_warnings[0]
+    assert w["symbol"] == "GLD" and w["pnl"] == -107.0 and w["fill_count"] == 3
+
+
+def test_position_warnings_index_into_the_rendered_trade_rows(acct):
+    """The UI marks rows by index, so the fill indexes must line up with the
+    trades list the same view returns — not with some other ordering."""
+    store.add_manual_trade("2026-08-14", "AAPL", "call", 13.0, account=acct)
+    for pnl in (-60.0, -60.0):
+        store.add_manual_trade("2026-08-14", "TSLA", "call", pnl, account=acct)
+    v = views.live(account=acct, day="2026-08-14")
+
+    fills = v["state"].position_warnings[0]["fills"]
+    assert fills == [1, 2]
+    assert all(v["trades"][i]["symbol"] == "TSLA" for i in fills)
+
+
 def test_review_session_strip_is_ordered(acct):
     v = views.review(account=acct, day="2026-08-10")
     assert [t["symbol"] for t in v["session_strip"]] == ["QQQ", "SPY"]

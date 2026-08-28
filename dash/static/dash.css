@@ -137,6 +137,13 @@ tr.over-cap td:first-child { box-shadow: inset 3px 0 0 var(--loss); }
   border-radius:999px; font-size:.68rem; font-weight:700; line-height:1.5;
   letter-spacing:.04em; text-transform:uppercase; }
 .chip.cap { border:1px solid var(--loss); color:var(--loss); background:rgba(255,74,85,.08); }
+/* Position-level breach. The fills of one scale-out get a faint tint so the
+   group reads as a block, and only the first fill carries the chip with the
+   position total. The tint is weaker than tr.over-cap's accent on purpose: a
+   fill inside a breached position did not necessarily break the cap itself. */
+tr.in-over-cap-position td { background:rgba(255,74,85,.05); }
+.chip.position { border:1px solid var(--loss); color:var(--loss);
+  background:transparent; }
 
 /* ── controls ───────────────────────────────────────────────────────────── */
 button { font:inherit; font-size:.85rem; padding:.5rem .9rem; border-radius:9px;
@@ -163,7 +170,14 @@ input:focus, select:focus, textarea:focus, button:focus-visible, a:focus-visible
 #pnl .big { font-size:3.6rem; }
 main[data-locked="1"] { position: relative; }
 main[data-locked="1"]::before {
-  content: "LOCKED"; position: fixed; top: .85rem; right: 1.5rem;
+  /* Bottom right, not top right. The top-right corner is where the header
+     prints which account you are looking at, and this badge is fixed, so it
+     sat on top of it — covering "longterm (#…2157)" with a red pill at
+     exactly the moment the screen is most stressful to read. Two accounts on
+     one login is the expensive mistake this dashboard exists to prevent; the
+     lock must never be what hides which one you are in. Bottom right is
+     still impossible to miss and collides with nothing. */
+  content: "LOCKED"; position: fixed; bottom: 1.1rem; right: 1.5rem;
   background: var(--loss); color: #fff; font-weight: 800; letter-spacing: .12em;
   padding: .35rem .8rem; border-radius: 999px; font-size: .72rem; z-index: 30;
   box-shadow: 0 0 24px rgba(255,74,85,.5);
@@ -495,8 +509,8 @@ main.prose a { color:var(--ref); }
 
   #trades tbody tr, #session_strip tbody tr {
     display:grid; grid-template-columns:auto auto auto 1fr;
-    grid-template-areas: "idx sym side pnl" "note note note note"
-                         "act act act act";
+    grid-template-areas: "idx sym side pnl" "chips chips chips chips"
+                         "note note note note" "act act act act";
     gap:.15rem .5rem; align-items:baseline;
     padding:.65rem .1rem; border-bottom:1px solid var(--line); }
   #trades tbody tr td, #session_strip tbody tr td {
@@ -509,6 +523,17 @@ main.prose a { color:var(--ref); }
      column, which is the one thing the card layout would otherwise cost. */
   #trades tbody tr td:nth-child(4), #session_strip tbody tr td:nth-child(4) {
     grid-area:pnl; text-align:right; font-weight:700; }
+  /* A P&L cell that carries a chip ("over cap", "position -$315.00") no
+     longer fits beside the symbol at this width — the chip wrapped and
+     shoved the row out of alignment. Given a chip, the amount and its chips
+     take their own full-width line under the identity row, right-aligned
+     and allowed to wrap. Rows without a chip — the overwhelming majority —
+     keep the compact single-line form. */
+  #trades tbody tr td:nth-child(4):has(.chip),
+  #session_strip tbody tr td:nth-child(4):has(.chip) {
+    grid-area:chips; display:flex; flex-wrap:wrap; gap:.3rem;
+    justify-content:flex-end; align-items:center; margin-top:.15rem; }
+
   #trades td.notecell, #session_strip td.notecell {
     grid-area:note; max-width:none; margin-top:.2rem; }
   /* Right-aligned and only as wide as they need to be. Full-width buttons
@@ -591,7 +616,7 @@ main.prose a { color:var(--ref); }
   .cal-grid .dval { font-size:.6rem; }
   #trades tbody tr, #session_strip tbody tr {
     grid-template-columns:auto auto 1fr;
-    grid-template-areas: "idx sym pnl" "side side side" "note note note"
-                         "act act act"; }
+    grid-template-areas: "idx sym pnl" "side side side"
+                         "chips chips chips" "note note note" "act act act"; }
   #trades td.side, #session_strip td.side { font-size:.78rem; }
 }

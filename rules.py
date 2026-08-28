@@ -43,6 +43,78 @@ CONTRACT_SIZE    = (100.0, 160.0)  # stop at 40-50% of premium
 MAX_CONCURRENT   = 4               # what $639 of BP actually holds
 
 
+# ── Positions vs fills ────────────────────────────────────────────────────────
+# The trades table stores individual option *fills*. Scaling out of a single
+# position writes one row per fill, so a position that lost $315 reaches the
+# per-trade cap as four separate losses of -158/-69/-44/-44 and only the first
+# one trips it. The cap therefore under-reports real risk by 2x or more: across
+# August 2026, 11 positions breached the $50 cap for -$1,348, and capping at the
+# position level turns that month from -$305 into +$493.
+#
+# Grouping key: session + symbol + side, and deliberately nothing else.
+# exit_time looks like the obvious third key but breaks on real rows:
+#   * 2026-08-27 SPXW has three fills with an empty exit_time, so they would
+#     each become their own "position" (or share a bogus NULL bucket).
+#   * 2026-08-28 MSFT scales out across 14:53/14:54/14:55 — one position, three
+#     distinct timestamps — and keying on the minute re-splits it.
+# Symbol+side inside one session over-groups only if he genuinely opens the same
+# symbol and direction twice in a day and wants them judged apart. That is the
+# rarer case, and merging two same-symbol losers into one over-cap position is
+# the conservative error: it warns, it never hides risk.
+
+def _field(row, key):
+    """Read a column from either a dict or a sqlite3.Row.
+
+    Callers hand us both: the dashboard builds plain dicts, while `j close`
+    passes db.get_trades() rows straight through, and sqlite3.Row has no .get.
+    """
+    try:
+        return row[key]
+    except (KeyError, IndexError):
+        return None
+
+
+def group_positions(trades):
+    """Collapse a session's fills into positions, in order of first fill.
+
+    trades: list of dicts with 'symbol', 'side' and 'pnl' (the shape
+    dash.store.day_trades and ingest both already produce).
+
+    Returns a list of dicts: symbol, side, pnl (the position total),
+    fill_count, and fills (the indexes into `trades` that make it up) so a
+    caller can mark the exact rows it came from.
+    """
+    order = []
+    groups = {}
+    for i, t in enumerate(trades or []):
+        # Normalise so "TSLA"/"tsla " and "Call"/"call" are one position; a
+        # missing symbol still groups rather than raising.
+        symbol = str(_field(t, "symbol") or "").strip().upper()
+        side = str(_field(t, "side") or "").strip().lower()
+        key = (symbol, side)
+        if key not in groups:
+            groups[key] = {"symbol": symbol, "side": side, "pnl": 0.0,
+                           "fill_count": 0, "fills": []}
+            order.append(key)
+        g = groups[key]
+        g["pnl"] += float(_field(t, "pnl") or 0.0)
+        g["fill_count"] += 1
+        g["fills"].append(i)
+    positions = [groups[k] for k in order]
+    for p in positions:
+        p["pnl"] = round(p["pnl"], 2)   # float noise must not create a breach
+    return positions
+
+
+def position_cap_breaches(trades, cap=PER_TRADE_CAP):
+    """Positions whose *total* is past the per-trade cap.
+
+    Same strict comparison the fill-level rule uses: a loss landing exactly on
+    the cap obeyed it.
+    """
+    return [p for p in group_positions(trades) if p["pnl"] < cap]
+
+
 @dataclass
 class Violation:
     rule: str
@@ -66,6 +138,7 @@ def check_session(
     running_pnl_sequence: list = None,  # ordered list of cumulative PnL after each trade
     weekly_pnl_before: float = 0.0,
     monthly_pnl_before: float = 0.0,
+    trades: list = None,   # the raw fills, for position-level checks
 ) -> ComplianceResult:
     """
     Evaluate a completed session against system rules.
@@ -73,6 +146,11 @@ def check_session(
     running_pnl_sequence: e.g. [30, 55, 40, 10] means after trade 1 you were up $30,
     after trade 2 up $55 (target hit), then you kept going and gave some back.
     If not provided, we can only do end-of-session checks.
+
+    trades: optional list of the session's fills ({'symbol','side','pnl'}).
+    The cumulative sequence alone cannot tell which fills belong to the same
+    position, so POSITION_CAP is only checked when the fills are supplied.
+    Callers that have them (ingest, `j regrade`) should pass them.
     """
     violations: List[Violation] = []
     sequence = running_pnl_sequence or []
@@ -230,6 +308,30 @@ def check_session(
                 ),
                 severity="high",
             ))
+
+    # ── Per-position cap ──────────────────────────────────────────────────────
+    # Same threshold, applied to the whole position instead of one fill of it.
+    # Only multi-fill positions are reported here: a one-fill position is the
+    # same dollars the PER_TRADE_CAP loop above already named, and emitting
+    # both would double-count a single loss in the violation list and in
+    # anything that counts violations. So the two rules partition the breaches
+    # rather than overlapping — PER_TRADE_CAP owns single fills, POSITION_CAP
+    # owns scale-outs. Note a multi-fill breach can still also raise
+    # PER_TRADE_CAP for the one oversized fill inside it; that is intended, it
+    # is the difference between "this fill was too big" and "the position was".
+    for p in position_cap_breaches(trades or [], PER_TRADE_CAP):
+        if p["fill_count"] < 2:
+            continue
+        violations.append(Violation(
+            rule="POSITION_CAP",
+            description=(
+                f"{p['symbol']} {p['side']} lost ${abs(p['pnl']):.2f} across "
+                f"{p['fill_count']} fills — over the ${abs(PER_TRADE_CAP):.0f} "
+                f"per-trade cap. Scaling out does not make it four small losses; "
+                f"it is one position and the cap applies to the position."
+            ),
+            severity="high",
+        ))
 
     # ── Two consecutive losers ────────────────────────────────────────────────
     # Outcomes are not independent (runs test z=-3.31, p=0.0009). One loss

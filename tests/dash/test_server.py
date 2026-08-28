@@ -119,6 +119,21 @@ def test_valid_post_creates_a_trade(live_server):
     assert len(body["state"]["cap_warnings"]) == 1
 
 
+def test_live_state_json_carries_position_warnings(live_server):
+    """Two SPCX fills, neither past the fill cap, one position $80 down. The
+    browser can only show what the state payload carries."""
+    _, base = live_server
+    for pnl in (-40, -40):
+        r = post(base, "/api/trade", {"symbol": "SPCX", "side": "call", "pnl": pnl},
+                 token=server.CSRF_TOKEN, origin=base)
+    body = json.loads(r.read())
+
+    assert body["state"]["cap_warnings"] == []
+    assert len(body["state"]["position_warnings"]) == 1
+    w = body["state"]["position_warnings"][0]
+    assert w["symbol"] == "SPCX" and w["pnl"] == -80.0 and w["fills"] == [0, 1]
+
+
 @pytest.mark.parametrize("payload", [
     {"symbol": "'; DROP TABLE trades;--", "side": "call", "pnl": 1},
     {"symbol": "SPY", "side": "long", "pnl": 1},

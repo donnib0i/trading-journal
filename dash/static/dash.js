@@ -41,6 +41,30 @@ function capSummaryText(warnings, cap) {
   return `${warnings.length} trades lost more than your ${capAmt} cap: ${parts}.`;
 }
 
+// The same cap, seen at the position level. Scaling out of one position writes
+// several rows, and a sentence per row would read as four small mistakes when
+// it was one big one — so a breached position gets exactly one message naming
+// the total and how many fills it took.
+function positionSummaryText(w, cap) {
+  return `${w.symbol} lost ${dollars(w.pnl)} across ${w.fill_count} fills ` +
+         `— past your ${dollars(cap)} cap.`;
+}
+
+// Builds the whole #cap-note. Position messages come first because the
+// position total is the bigger, truer number. Any fill already covered by a
+// breached position is dropped from the per-fill sentences: it is the same
+// dollars, and saying "TSLA lost $315 across 4 fills" and then "trade #1 lost
+// $158" invites him to read them as two separate losses. The row chip still
+// marks that oversized fill, which is where the fill-level detail belongs.
+function capNoteText(capWarnings, positionWarnings, cap) {
+  const covered = new Set();
+  positionWarnings.forEach(p => (p.fills || []).forEach(i => covered.add(i)));
+  const uncovered = capWarnings.filter(w => !covered.has(w.index));
+  const lines = positionWarnings.map(p => positionSummaryText(p, cap));
+  if (uncovered.length) lines.push(capSummaryText(uncovered, cap));
+  return lines.join('  ·  ');
+}
+
 // A header-only table looks like a bug. If nothing was appended, say why the
 // panel is empty instead of leaving column labels floating over nothing.
 function emptyNote(selector, text) {
@@ -96,11 +120,20 @@ function renderLive(data) {
   // {state, trades} — no markers. DATA.markers.cap is set once at load and
   // never changes for this page.
   const capWarnings = s.cap_warnings || [];
+  const positionWarnings = s.position_warnings || [];
   const capNote = document.querySelector('#cap-note');
-  capNote.textContent = capWarnings.length
-    ? capSummaryText(capWarnings, DATA.markers.cap) : '';
-  capNote.classList.toggle('hidden', capWarnings.length === 0);
+  const anyBreach = capWarnings.length || positionWarnings.length;
+  capNote.textContent = anyBreach
+    ? capNoteText(capWarnings, positionWarnings, DATA.markers.cap) : '';
+  capNote.classList.toggle('hidden', !anyBreach);
   const capRows = new Map(capWarnings.map(w => [w.index, w.pnl]));
+  // Every fill of a breached position is tinted so the group reads as one
+  // block, but only the first fill carries the position chip — repeating
+  // "-$315.00" on four rows would look like four separate $315 losses.
+  const positionRows = new Map();
+  positionWarnings.forEach(p => (p.fills || []).forEach((i, n) => {
+    positionRows.set(i, n === 0 ? p : null);
+  }));
 
   const tbody = document.querySelector('#trades tbody');
   tbody.innerHTML = '';
@@ -109,9 +142,17 @@ function renderLive(data) {
     const rowClasses = [];
     if (t.synced) rowClasses.push('synced');
     if (capRows.has(i)) rowClasses.push('over-cap');
+    if (positionRows.has(i)) rowClasses.push('in-over-cap-position');
     if (rowClasses.length) tr.className = rowClasses.join(' ');
-    const chip = capRows.has(i)
+    let chip = capRows.has(i)
       ? ' <span class="chip cap" title="past the per-trade cap">over cap</span>' : '';
+    const lead = positionRows.get(i);
+    if (lead) {
+      // Only markup and numbers this file produced — dollars() is arithmetic on
+      // a server-computed float, never a stored string.
+      chip += ' <span class="chip position" title="this position, all fills">' +
+              `position ${dollars(lead.pnl)}</span>`;
+    }
     // Only markup this file authored goes through innerHTML. Every value
     // that came from a database row — symbol, side, the note — is written
     // with textContent, so a stored string can never be parsed as markup.
@@ -206,4 +247,8 @@ function showAccount() {
 document.addEventListener('DOMContentLoaded', showAccount);
 
 window.DASH = {post, renderLive, startStepAway, emptyNote, setNum, showAccount,
-               bindNoteEditing, DATA, money, moneyRound, cls, pct};
+               bindNoteEditing, DATA, money, moneyRound, cls, pct,
+               // Exported so the cap copy can be asserted directly. These are
+               // the only strings that tell him a rule broke; a silent typo
+               // here is a rule that stops being read.
+               capSummaryText, positionSummaryText, capNoteText};

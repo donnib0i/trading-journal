@@ -108,6 +108,42 @@ def test_cap_message_uses_the_configured_threshold():
     assert "markers" in js, "cap message must read the threshold, not hardcode -50"
 
 
+def test_position_warnings_are_rendered():
+    """Scaling out of one position writes several rows; the position view of
+    the cap is the one that sees the real loss, so it must reach the page."""
+    js = (server.STATIC / "dash.js").read_text()
+    assert "position_warnings" in js, "dash.js never reads position_warnings"
+
+
+def test_position_message_is_one_sentence_per_position():
+    """A sentence per fill would read as four small mistakes instead of one
+    big one. The message names the total and the fill count."""
+    js = (server.STATIC / "dash.js").read_text()
+    assert "fill_count" in js, "position message must say how many fills"
+    assert "across" in js
+
+
+def test_position_message_does_not_hardcode_the_cap():
+    js = (server.STATIC / "dash.js").read_text()
+    body = re.search(r"function positionSummaryText\(.*?\n\}", js, re.S).group(0)
+    assert "cap" in body and "-50" not in body and "$50" not in body
+
+
+def test_fills_inside_a_breached_position_get_their_own_row_class():
+    """The group is tinted as a block, so the CSS needs a class distinct from
+    over-cap — a fill inside a breached position did not itself break the cap."""
+    js = (server.STATIC / "dash.js").read_text()
+    css = (server.STATIC / "dash.css").read_text()
+    assert "in-over-cap-position" in js
+    assert "in-over-cap-position" in css, "the row class has no styling"
+
+
+def test_the_per_fill_chip_survives():
+    """Adding the position view must not cost the fill-level marking."""
+    js = (server.STATIC / "dash.js").read_text()
+    assert "chip cap" in js and "over-cap" in js
+
+
 def test_empty_table_helper_exists():
     """A table with no rows must read as 'nothing here yet', not as broken."""
     js = (server.STATIC / "dash.js").read_text()

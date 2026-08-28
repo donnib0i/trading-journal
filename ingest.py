@@ -660,6 +660,7 @@ def ingest_manual_session(
             running_pnl_sequence=running,
             weekly_pnl_before=weekly_pnl_before,
             monthly_pnl_before=monthly,
+            trades=trades,   # lets the cap see scale-outs as one position
         )
         target_hit = result.target_hit
         stopped_correctly = result.stopped_correctly
