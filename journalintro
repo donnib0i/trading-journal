@@ -10,6 +10,8 @@ Journal commands (j shortcut)
   j history          # Session history with compliance table
   j stats            # Overall P&L + compliance stats
   j sync             # Pull trades from Robinhood automatically
+  j verify           # Show a day's fills grouped by broker order id —
+                     #   check the totals against the Robinhood app yourself
   j dash             # Visual dashboard — preflight / live / calendar / review
   j dash --lan       # Same, but reachable from your phone on this wifi
 

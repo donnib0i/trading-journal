@@ -1148,6 +1148,93 @@ def dash(port, no_open, lan):
         httpd.server_close()
 
 
+def _order_id(trade):
+    """The broker order this fill belongs to, or None for a manual entry.
+
+    ingest stores it as "order:<id>" in the notes column. That is the whole
+    reason this command can exist: it is the same id Robinhood shows in the
+    app, so every number here is checkable against the source rather than
+    taken on trust.
+    """
+    note = (trade["notes"] if "notes" in trade.keys() else "") or ""
+    for part in note.split():
+        if part.startswith("order:"):
+            return part[len("order:"):] or None
+    return None
+
+
+@cli.command()
+@click.option("-d", "--date", "day", default=None,
+              help="Day to verify (YYYY-MM-DD). Defaults to the last day traded.")
+def verify(day):
+    """Show a day's fills grouped by broker order, so you can check it yourself.
+
+    Robinhood reports one order that fills in parts as several separate legs.
+    The journal stores those legs, so a single order can look like four small
+    losses instead of one large one. This prints the order id beside the
+    arithmetic: open the same order in the app and the totals must match.
+
+    If they don't, that is a bug worth reporting — not a number to argue with.
+    """
+    account = db.current_account()
+    if not day:
+        sessions = db.get_sessions(limit=1, account=account, traded_only=True)
+        if not sessions:
+            raise click.ClickException("No sessions recorded yet — run `j sync`.")
+        day = sessions[0]["date"]
+
+    session = db.get_session(day)
+    if not session:
+        raise click.ClickException(f"No session on {day}.")
+    trades = db.get_trades(session["id"], account=account)
+    if not trades:
+        raise click.ClickException(f"No trades recorded on {day}.")
+
+    p(account_header())
+    p(f"\n[bold]{day}[/bold] — {len(trades)} fills, "
+      f"session total {pnl_color(session['total_pnl'])}\n")
+
+    # Group by broker order. Manual entries have no order id, so they are
+    # grouped under their own key and labelled as such rather than being
+    # silently lumped together as one phantom order.
+    groups, order = {}, []
+    for i, t in enumerate(trades):
+        oid = _order_id(t)
+        key = oid or f"manual:{i}"
+        if key not in groups:
+            groups[key] = {"order": oid, "fills": []}
+            order.append(key)
+        groups[key]["fills"].append(t)
+
+    cap = PER_TRADE_CAP
+    breached = 0
+    for key in order:
+        g = groups[key]
+        fills = g["fills"]
+        total = sum(f["pnl"] for f in fills)
+        label = g["order"] or "manual entry"
+        sym = fills[0]["symbol"]
+        side = fills[0]["side"]
+        over = total < cap
+        if over:
+            breached += 1
+        tag = "  [red]← past your cap[/red]" if over else ""
+        p(f"[bold]{sym} {side}[/bold]  [dim]order {label}[/dim]{tag}")
+        if len(fills) > 1:
+            for f in fills:
+                p(f"    [dim]fill[/dim]  {pnl_color(f['pnl'])}")
+            p(f"    [bold]{len(fills)} fills = {pnl_color(round(total, 2))}[/bold]\n")
+        else:
+            p(f"    {pnl_color(round(total, 2))}\n")
+
+    p(f"[dim]{len(order)} orders, {len(trades)} fills. "
+      f"Per-trade cap ${abs(cap):.0f}.[/dim]")
+    if breached:
+        p(f"[red]{breached} order(s) finished past the cap.[/red]")
+    p("[dim]Open these order ids in Robinhood — the totals must match. "
+      "If one doesn't, that's a bug.[/dim]")
+
+
 @cli.command()
 @click.option("--quant", is_flag=True, default=False,
               help="Decision-level probability stats: edge, tilt, stop simulation")
