@@ -110,7 +110,7 @@
       num.textContent = c.day;
       const val = document.createElement('span');
       val.className = 'dval num';
-      val.textContent = traded ? DASH.money(c.pnl) : '';
+      val.textContent = traded ? DASH.moneyRound(c.pnl) : '';
       cell.appendChild(num);
       cell.appendChild(val);
       if (traded) {

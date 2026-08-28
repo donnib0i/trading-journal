@@ -17,6 +17,12 @@ async function post(path, payload) {
 }
 
 const money = n => (n < 0 ? '-' : '+') + '$' + Math.abs(n).toFixed(2);
+// Whole dollars, for the month grid. A calendar cell answers "how did this
+// day go, and roughly how big" — the exact figure is one tap away on that
+// day's review. Cents cost two characters that a seventh-of-a-phone-wide
+// column does not have: -$1113.00 clipped to -$1113.0, which reads as a
+// different and much smaller number.
+const moneyRound = n => (n < 0 ? '-' : '+') + '$' + Math.round(Math.abs(n));
 // Exactly zero is neither. A flat day painted green reads as a small win.
 const cls = n => (n < 0 ? 'loss' : n > 0 ? 'gain' : 'flat');
 const pct = n => (n * 100).toFixed(1) + '%';
@@ -200,4 +206,4 @@ function showAccount() {
 document.addEventListener('DOMContentLoaded', showAccount);
 
 window.DASH = {post, renderLive, startStepAway, emptyNote, setNum, showAccount,
-               bindNoteEditing, DATA, money, cls, pct};
+               bindNoteEditing, DATA, money, moneyRound, cls, pct};

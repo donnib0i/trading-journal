@@ -549,7 +549,7 @@ main.prose a { color:var(--ref); }
   .cal-dow, .cal-grid { gap:.2rem; }
   .cal-grid .cell { min-height:56px; padding:.3rem .2rem; border-radius:8px; }
   .cal-grid .dnum { font-size:.62rem; }
-  .cal-grid .dval { font-size:.58rem; letter-spacing:-.02em; }
+  .cal-grid .dval { font-size:.66rem; letter-spacing:-.02em; }
   .cal-grid .dn { font-size:.52rem; }
   .cal-dow span { font-size:.55rem; letter-spacing:.04em; }
   /* The recent-days strip is its own grid, sized independently of the month
@@ -588,7 +588,7 @@ main.prose a { color:var(--ref); }
 @media (max-width: 380px) {
   header.top nav a { padding:.45rem .45rem; font-size:.8rem; }
   .cal-grid .cell { min-height:48px; }
-  .cal-grid .dval { font-size:.54rem; }
+  .cal-grid .dval { font-size:.6rem; }
   #trades tbody tr, #session_strip tbody tr {
     grid-template-columns:auto auto 1fr;
     grid-template-areas: "idx sym pnl" "side side side" "note note note"
