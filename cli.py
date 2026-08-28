@@ -19,6 +19,7 @@ Commands:
 
 import sys
 import os
+import threading
 import webbrowser
 from datetime import date, datetime
 from pathlib import Path
@@ -26,7 +27,7 @@ from typing import Optional
 
 import click
 
-from .dash import server as dash_server
+from .dash import access as dash_access, server as dash_server
 
 # ── Rich setup ────────────────────────────────────────────────────────────────
 try:
@@ -1038,25 +1039,100 @@ def sync_all():
     ctx.invoke(sync)
 
 
+def _warn_if_unreachable(ip, port):
+    """Say so when the port is bound but the firewall is eating connections.
+
+    Without this the phone just spins, the terminal looks healthy, and there
+    is nothing anywhere to suggest the firewall is the reason.
+    """
+    if dash_server.lan_reachable(ip, port):
+        return
+    p(f"\n[!] Bound to {ip}:{port}, but nothing can connect to it.", "red")
+    p("    macOS is blocking incoming connections to this Python. Allow it:",
+      "yellow")
+    p(f"    {dash_server.firewall_hint()}", "bold")
+    p("    Then restart `j dash --lan`. (System Settings > Network > "
+      "Firewall > Options also works.)", "dim")
+
+
+def _print_qr(url):
+    """Draw the URL as a QR block, or say nothing if qrcode isn't installed.
+
+    A missing optional dependency must never stop the dashboard starting —
+    the passcode is printed either way and can always be typed by hand.
+    """
+    try:
+        import qrcode
+    except ImportError:
+        p("(pip install qrcode for a scannable code)", "dim")
+        return
+    code = qrcode.QRCode(border=1)
+    code.add_data(url)
+    code.make(fit=True)
+    # invert=True gives dark-on-light modules, which is what a phone camera
+    # expects; on a dark terminal the light modules are the printed blocks.
+    code.print_ascii(invert=True)
+
+
 @cli.command()
-@click.option("--port", "-P", default=8765, help="Port on 127.0.0.1 (default 8765)")
+@click.option("--port", "-P", default=8765, help="Port to serve on (default 8765)")
 @click.option("--no-open", "no_open", is_flag=True, default=False,
               help="Don't open a browser")
-def dash(port, no_open):
-    """Open the visual dashboard — preflight, live and review."""
+@click.option("--lan", is_flag=True, default=False,
+              help="Also serve to your phone on this wifi, behind a passcode")
+def dash(port, no_open, lan):
+    """Open the visual dashboard — preflight, live and review.
+
+    Loopback only by default. --lan puts it on the home network so a phone
+    can reach it, gated by a passcode that is generated fresh each run.
+    """
     account = db.current_account()
     try:
         dash_server.enforce_token_permissions()
     except PermissionError as exc:
         raise click.ClickException(f"Refusing to start: cannot secure ~/.tokens: {exc}")
 
-    chosen = dash_server.free_port(port)
+    host = "0.0.0.0" if lan else "127.0.0.1"
+    chosen = dash_server.free_port(port, host)
     if chosen != port:
         p(f"Port {port} busy — using {chosen}", "yellow")
-    httpd = dash_server.make_server(account, chosen)
+
+    gate = origins = None
+    ip = None
+    if lan:
+        ip = dash_server.lan_address()
+        if not ip:
+            raise click.ClickException(
+                "No network address found — are you on wifi? "
+                "Run without --lan to use the dashboard on this machine only.")
+        gate = dash_access.Gate()
+        origins = (ip,)
+
+    httpd = dash_server.make_server(account, chosen, host=host, gate=gate,
+                                    origins=origins or ())
     url = f"http://127.0.0.1:{chosen}"
 
-    p(f"Dashboard on {url}  (loopback only — not reachable from your network)", "green")
+    if lan:
+        phone_url = f"http://{ip}:{chosen}"
+        # The QR carries the passcode so the phone is unlocked by scanning.
+        # The server redirects it straight back out of the address bar.
+        p(f"\nDashboard on {url}", "green")
+        p(f"On your phone:  {phone_url}", "green")
+        p(f"Passcode:       {dash_access.grouped(gate.passcode)}", "bold")
+        p("Scan to unlock — the code is already in the link:", "dim")
+        _print_qr(f"{phone_url}/unlock?c={gate.passcode}")
+        p("New passcode every start. Stopping the dashboard signs every "
+          "device out.", "dim")
+        p("Anyone on this wifi can reach the port — the passcode is what "
+          "keeps them out.", "yellow")
+        # Bound is not the same as reachable. The probe has to run against a
+        # server that is already accepting, so it goes on a thread and reports
+        # after serve_forever() has taken over the main one.
+        threading.Thread(target=_warn_if_unreachable, args=(ip, chosen),
+                         daemon=True).start()
+    else:
+        p(f"Dashboard on {url}  (loopback only — not reachable from your network)",
+          "green")
     p("Ctrl-C to stop.", "dim")
     try:
         if not no_open:

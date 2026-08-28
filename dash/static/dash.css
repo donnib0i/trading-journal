@@ -396,3 +396,202 @@ main.prose a { color:var(--ref); }
                 inset 0 0 130px rgba(255,74,85,.34);
   }
 }
+
+/* ── unlock ─────────────────────────────────────────────────────────────── */
+/* The passcode is read off a terminal and typed on a phone one-handed, so
+   the field is wide, monospaced (grouped codes are easier to track), and
+   spaced out enough that XXXX-XXXX never looks like XXXXXXXX. */
+.unlockform { display:flex; gap:.6rem; flex-wrap:wrap; margin:1.1rem 0 .8rem; }
+.unlockform input {
+  flex:1 1 12rem; font-family:var(--mono); font-size:1.05rem;
+  letter-spacing:.16em; text-transform:uppercase; text-align:center; }
+.unlockform input::placeholder { letter-spacing:.16em; text-transform:none; }
+.unlockform button { flex:0 0 auto; }
+
+/* ═══ narrow screens ══════════════════════════════════════════════════════
+   The dashboard is used on a phone during the session, not only at the desk.
+   Everything below is layout only — no colour, no state, no new semantics.
+   The desktop grid stays exactly as it was above 720px.
+
+   Two rules govern this block:
+   1. `order` and `display` on a .panel belong to the server-rendered
+      {{PANEL_STYLE}} block. Nothing here may set either on a .panel, or
+      hiding and reordering panels from settings stops working on a phone.
+   2. Nothing here may hide a number or a control. A phone layout that drops
+      the delete button is not a smaller dashboard, it's a broken one.
+   ─────────────────────────────────────────────────────────────────────── */
+@media (max-width: 720px) {
+  /* ── chrome ─────────────────────────────────────────────────────────── */
+  /* Six nav links do not fit across a phone. Rather than collapse them into
+     a menu — one extra tap on every navigation, during a session — the row
+     scrolls sideways under the thumb and keeps every destination one tap
+     away. The scrollbar is hidden because it sits over the active-tab rule. */
+  header.top { gap:.6rem; padding:.6rem .9rem; flex-wrap:wrap; }
+  header.top strong { font-size:.7rem; }
+  header.top nav {
+    order:3; flex-basis:100%; flex:1 0 100%; gap:.15rem;
+    overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch;
+    /* Bleed to the screen edges so the first and last tab can sit flush,
+       and a half-visible tab signals there is more to scroll to. */
+    margin:0 -.9rem; padding:.1rem .9rem .35rem; }
+  header.top nav::-webkit-scrollbar { display:none; }
+  header.top nav a { flex:0 0 auto; padding:.45rem .6rem; font-size:.84rem; }
+  /* The desktop underline hangs below the header's bottom border; with the
+     nav on its own wrapped row it would land under the next element. */
+  header.top nav a.on::after { bottom:-.1rem; }
+  #acct { margin-left:auto; font-size:.72rem; }
+
+  .banner, .banner.quiet, .note { padding-left:.9rem; padding-right:.9rem; }
+
+  /* ── layout ─────────────────────────────────────────────────────────── */
+  /* One column. minmax(280px,1fr) already collapses to one column here, but
+     it is stated so the intent survives a change to the desktop minimum. */
+  main { padding:.9rem; gap:.75rem; grid-template-columns:1fr; }
+  .panel { padding:.9rem; border-radius:12px; }
+  /* A panel that spans two columns on the desktop grid must not force a
+     second column into existence on a one-column phone grid. */
+  #entry, #trades, #lockout, #reflection, #session_strip,
+  #calendar, #cal_month, #cal_history, #cal_alltime { grid-column:1 / -1; }
+
+  /* Day P&L is the one number that must never wrap or clip. -$1,234.56 is
+     11 characters; sizing it in vw keeps it edge-to-edge on any phone and
+     the ceiling stops it exceeding the desktop size on a small tablet. */
+  #pnl .big { font-size:min(3.6rem, 15vw); }
+  .big { font-size:min(2.6rem, 11vw); }
+
+  /* ── touch targets ──────────────────────────────────────────────────── */
+  /* 44px is the smallest reliably tappable control. Applied by padding and
+     min-height rather than a fixed height so labels still wrap if they must. */
+  button, .mnav, .step { min-height:44px; }
+  button { padding:.6rem 1rem; }
+  .mnav { display:inline-flex; align-items:center; }
+  input, select, textarea {
+    /* iOS Safari zooms the whole page in on focus for any font under 16px,
+       and never zooms back out. 16px inputs are what stop the live view
+       from jumping to 2x the moment you tap the P&L field mid-session. */
+    font-size:16px; padding:.6rem .7rem; min-height:44px; }
+
+  /* Quick entry: symbol and side share a row, the amount gets its own, and
+     log spans the full width — the three-tap rhythm of logging a fill. */
+  #entry form { display:grid; grid-template-columns:1fr auto; gap:.5rem; }
+  #entry form input[name="pnl"] { grid-column:1 / -1; }
+  #entry form button { grid-column:1 / -1; }
+
+  /* ── trade rows become cards ────────────────────────────────────────── */
+  /* A six-column table at this width either scrolls the actions off the
+     right edge or squeezes the note into a one-word column. Both tables
+     that carry a note per row are re-laid as stacked cards instead: the
+     identity line, the note, then the controls.
+
+     `display:block` on table parts is what allows this; the elements keep
+     their DOM structure, so dash.js — which addresses tbody, tr and td —
+     is untouched by it. */
+  #trades table, #trades thead, #trades tbody, #trades tr, #trades td,
+  #session_strip table, #session_strip thead, #session_strip tbody,
+  #session_strip tr, #session_strip td { display:block; }
+  /* Column labels describe a grid that no longer exists. */
+  #trades thead, #session_strip thead { display:none; }
+  #trades { overflow-x:visible; }        /* nothing overflows now */
+
+  #trades tbody tr, #session_strip tbody tr {
+    display:grid; grid-template-columns:auto auto auto 1fr;
+    grid-template-areas: "idx sym side pnl" "note note note note"
+                         "act act act act";
+    gap:.15rem .5rem; align-items:baseline;
+    padding:.65rem .1rem; border-bottom:1px solid var(--line); }
+  #trades tbody tr td, #session_strip tbody tr td {
+    padding:0; border-bottom:none; }
+  #trades td.num:first-child, #session_strip td.num:first-child {
+    grid-area:idx; color:var(--mut); }
+  #trades td.sym, #session_strip td.sym { grid-area:sym; font-weight:700; }
+  #trades td.side, #session_strip td.side { grid-area:side; color:var(--ink2); }
+  /* P&L is right-aligned so a column of amounts still scans vertically as a
+     column, which is the one thing the card layout would otherwise cost. */
+  #trades tbody tr td:nth-child(4), #session_strip tbody tr td:nth-child(4) {
+    grid-area:pnl; text-align:right; font-weight:700; }
+  #trades td.notecell, #session_strip td.notecell {
+    grid-area:note; max-width:none; margin-top:.2rem; }
+  /* Right-aligned and only as wide as they need to be. Full-width buttons
+     were tried first and cost a 44px band per trade — nine fills turned the
+     day into a page of controls with the P&L scrolled off the top. Delete
+     stays deliberately narrower than edit: they sit a thumb-width apart and
+     only one of them is destructive. */
+  #trades td.actions {
+    grid-area:act; display:flex; justify-content:flex-end; gap:.5rem;
+    margin-top:.35rem; white-space:nowrap; }
+  #trades td.actions button {
+    min-height:38px; padding:.4rem 1.1rem; font-size:.85rem; }
+  #trades td.actions button.danger { padding:.4rem .85rem; }
+  /* The empty-state cell is one message, not a row of fields — it must span
+     the card grid instead of being placed into the first named area. */
+  #trades td.empty, #session_strip td.empty {
+    grid-column:1 / -1; grid-row:1; }
+  #trades tbody tr:has(td.empty), #session_strip tbody tr:has(td.empty) {
+    display:block; border-bottom:none; }
+  /* An over-cap row is marked down its left edge on desktop via the first
+     cell; as a card the whole card carries the mark. */
+  #trades tbody tr.over-cap { box-shadow:inset 3px 0 0 var(--loss);
+    padding-left:.6rem; }
+  #trades tbody tr.over-cap td:first-child { box-shadow:none; }
+
+  /* Remaining tables stay tabular — they are 2 to 4 narrow numeric columns.
+     They only need to be allowed to scroll rather than force the page wide. */
+  .panel > table { font-size:.8rem; }
+  #verdict, #tilt, #stop_sim, #by_decision, #by_symbol, #risk_budget,
+  #overrides { overflow-x:auto; }
+  td, th { padding:.45rem .35rem; }
+
+  /* ── calendar ───────────────────────────────────────────────────────── */
+  /* Seven columns are non-negotiable — a month that doesn't read as weeks
+     isn't a calendar. So the cell shrinks instead: shorter, tighter, and
+     the amount drops to the largest size at which -$135.00 still fits a
+     one-seventh-of-a-phone column without ellipsis. */
+  .cal-dow, .cal-grid { gap:.2rem; }
+  .cal-grid .cell { min-height:56px; padding:.3rem .2rem; border-radius:8px; }
+  .cal-grid .dnum { font-size:.62rem; }
+  .cal-grid .dval { font-size:.58rem; letter-spacing:-.02em; }
+  .cal-grid .dn { font-size:.52rem; }
+  .cal-dow span { font-size:.55rem; letter-spacing:.04em; }
+  /* The recent-days strip is its own grid, sized independently of the month
+     grid above. Its cells carry a full amount on one line (-$135.00), so
+     they are given the width that fits rather than the month cell's. */
+  .cal { grid-template-columns:repeat(auto-fill,minmax(66px,1fr)); gap:.3rem; }
+  .cal .day { font-size:.62rem; padding:.4rem .2rem; }
+  .cal-nav { gap:.35rem; }
+  .cal-nav .navspacer { flex-basis:100%; height:0; }
+  #cal_month .syncnote { font-size:.74rem; }
+
+  /* Monthly history: the label and value columns are fixed-width on desktop
+     and squeeze the bar to nothing here. */
+  .hrow { grid-template-columns:4.2rem 1fr 4.6rem; gap:.4rem; }
+  .hdays { display:none; }               /* the count repeats the bar length */
+  .hlabel, .hval { font-size:.7rem; }
+
+  /* ── prose views ────────────────────────────────────────────────────── */
+  .hero h1 { font-size:1.45rem; }
+  .lede { font-size:.92rem; }
+  .steps, .signals, .atgrid { grid-template-columns:1fr; }
+  #rules-form input { max-width:none; }
+  .panel-row label { font-size:.84rem; }
+  .panel-row button { min-height:38px; min-width:2.6rem; }
+
+  /* ── motion ─────────────────────────────────────────────────────────── */
+  /* Hover lift is a mouse affordance. On a touch screen :hover sticks after
+     a tap, leaving a panel raised and outlined with no way to clear it. */
+  .panel:hover { transform:none; border-color:var(--line);
+    box-shadow:0 1px 0 rgba(255,255,255,.03) inset, 0 8px 24px rgba(0,0,0,.35); }
+  a.cell:hover, .step:hover, .mnav:hover { transform:none; }
+}
+
+/* Very narrow phones (SE, mini). The card layout above already holds; this
+   only relieves the two places where four items still share one line. */
+@media (max-width: 380px) {
+  header.top nav a { padding:.45rem .45rem; font-size:.8rem; }
+  .cal-grid .cell { min-height:48px; }
+  .cal-grid .dval { font-size:.54rem; }
+  #trades tbody tr, #session_strip tbody tr {
+    grid-template-columns:auto auto 1fr;
+    grid-template-areas: "idx sym pnl" "side side side" "note note note"
+                         "act act act"; }
+  #trades td.side, #session_strip td.side { font-size:.78rem; }
+}

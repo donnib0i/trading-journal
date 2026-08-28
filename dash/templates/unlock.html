@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Unlock — trading journal</title>
+  <link rel="stylesheet" href="/static/dash.css">
+</head>
+<body>
+  <header class="top"><strong>journal</strong></header>
+  <main class="prose">
+    <section class="panel hero">
+      <h1>Unlock this device.</h1>
+      <p class="lede sm">The passcode is printed in the terminal running
+        <code>j dash --lan</code>. It changes every time the dashboard starts.</p>
+      <!-- GET, not fetch(): this page must work before any session exists,
+           and a native form submit needs no CSRF token to have been handed
+           out first. The passcode travels in a POST body, never the query
+           string, so it stays out of the server log. -->
+      <form method="POST" action="/unlock" class="unlockform">
+        <input name="code" inputmode="latin" autocomplete="one-time-code"
+               autocapitalize="characters" autocorrect="off" spellcheck="false"
+               placeholder="XXXX-XXXX" maxlength="20" required autofocus>
+        <button type="submit">unlock</button>
+      </form>
+      <p class="foot">{{MESSAGE}}</p>
+    </section>
+  </main>
+</body>
+</html>
