@@ -38,25 +38,25 @@ def test_meta_roundtrip(journal):
 def test_active_and_graded_account(journal):
     db, _ = journal
     assert db.get_active_account() is None
-    db.set_active_account("753687144")
-    assert db.get_active_account() == "753687144"
-    db.set_graded_account("753687144")
-    assert db.get_graded_account() == "753687144"
+    db.set_active_account("100007144")
+    assert db.get_active_account() == "100007144"
+    db.set_graded_account("100007144")
+    assert db.get_graded_account() == "100007144"
 
 
 def test_nicknames(journal):
     db, _ = journal
     assert db.get_account_nicknames() == {}
-    db.set_account_nickname("753687144", "options")
+    db.set_account_nickname("100007144", "options")
     db.set_account_nickname("999887844", "longterm")
     nicks = db.get_account_nicknames()
-    assert nicks == {"753687144": "options", "999887844": "longterm"}
+    assert nicks == {"100007144": "options", "999887844": "longterm"}
 
 
 def test_wipe_preserves_meta(journal):
     db, _ = journal
-    db.set_account_nickname("753687144", "options")
-    db.set_active_account("753687144")
+    db.set_account_nickname("100007144", "options")
+    db.set_active_account("100007144")
     sid = db.upsert_session("2026-07-21", 100.0, 2)
     db.add_trade(sid, "SPX", "call", 100.0)
     db.add_violation(sid, "2026-07-21", "overtrade", "x")
@@ -68,8 +68,8 @@ def test_wipe_preserves_meta(journal):
     assert db.get_trades(sid) == []
     assert db.get_all_patterns() == []
     # meta survives the wipe
-    assert db.get_active_account() == "753687144"
-    assert db.get_account_nicknames() == {"753687144": "options"}
+    assert db.get_active_account() == "100007144"
+    assert db.get_account_nicknames() == {"100007144": "options"}
 
 
 # ── trade map qty ─────────────────────────────────────────────────────────────
@@ -286,9 +286,9 @@ def test_ingest_graded_session_flags_violation(journal):
 
 def test_resolve_account_by_nickname_and_tail(journal):
     db, ingest = journal
-    db.set_account_nickname("753687144", "options")
+    db.set_account_nickname("100007144", "options")
     db.set_account_nickname("999887844", "longterm")
-    assert ingest.resolve_account("options") == "753687144"
+    assert ingest.resolve_account("options") == "100007144"
     assert ingest.resolve_account("LongTerm") == "999887844"   # case-insensitive
     assert ingest.resolve_account("7844") == "999887844"       # number tail
     assert ingest.resolve_account("#…7844") == "999887844"     # stripped decoration
@@ -349,8 +349,8 @@ def test_sync_command_replaces_legacy_and_writes(tmp_path, monkeypatch):
     import journal.ingest as ingest
     import journal.cli as cli
 
-    db.set_account_nickname("753687144", "options")
-    db.set_graded_account("753687144")
+    db.set_account_nickname("100007144", "options")
+    db.set_graded_account("100007144")
 
     inst = "https://api.robinhood.com/options/instruments/abc/"
     orders = [
@@ -366,12 +366,12 @@ def test_sync_command_replaces_legacy_and_writes(tmp_path, monkeypatch):
     result = runner.invoke(cli.sync, ["-a", "options", "-y"], input="y\n")
 
     assert result.exit_code == 0, result.output
-    assert fake.called_with == "753687144"
+    assert fake.called_with == "100007144"
     sessions = db.get_sessions(limit=100)
     dates = {s["date"] for s in sessions}
     assert "2020-01-01" not in dates          # legacy wiped
     assert "2026-07-21" in dates              # new account written
-    assert db.get_active_account() == "753687144"
+    assert db.get_active_account() == "100007144"
 
 
 # ── multi-account isolation ───────────────────────────────────────────────────
@@ -382,24 +382,24 @@ def test_registry_seeds_from_legacy_db(tmp_path, monkeypatch):
     legacy = tmp_path / "journal.db"
     monkeypatch.setattr(db, "DB_PATH", legacy)
     db.init_db()
-    db.set_account_nickname("753687144", "options")
-    db.set_graded_account("753687144")
+    db.set_account_nickname("100007144", "options")
+    db.set_graded_account("100007144")
 
     reg = db.load_registry()
 
-    assert reg["753687144"]["nickname"] == "options"
-    assert reg["753687144"]["db"] == "journal.db"   # data stays put
-    assert reg["753687144"]["graded"] is True
+    assert reg["100007144"]["nickname"] == "options"
+    assert reg["100007144"]["db"] == "journal.db"   # data stays put
+    assert reg["100007144"]["graded"] is True
 
 
 def test_each_account_gets_its_own_file(tmp_path, monkeypatch):
     import journal.db as db
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "journal.db")
     db.init_db()
-    db.set_account_nickname("753687144", "options")
+    db.set_account_nickname("100007144", "options")
 
     db.register_account("999887844", "longterm")
-    opts = db.activate("753687144")
+    opts = db.activate("100007144")
     lt = db.activate("999887844")
 
     assert opts.name == "journal.db"
@@ -412,10 +412,10 @@ def test_syncing_one_account_cannot_destroy_another(tmp_path, monkeypatch):
     import journal.db as db
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "journal.db")
     db.init_db()
-    db.set_account_nickname("753687144", "options")
+    db.set_account_nickname("100007144", "options")
 
-    db.activate("753687144")
-    db.set_active_account("753687144")
+    db.activate("100007144")
+    db.set_active_account("100007144")
     sid = db.upsert_session("2026-07-21", -3410.0, 131)
     db.add_trade(sid, "SPXW", "put", -3410.0)
 
@@ -426,11 +426,11 @@ def test_syncing_one_account_cannot_destroy_another(tmp_path, monkeypatch):
     db.upsert_session("2026-06-15", 2754.0, 12)
 
     # the options book is untouched
-    db.activate("753687144")
+    db.activate("100007144")
     sessions = db.get_sessions(limit=100)
     assert len(sessions) == 1
     assert sessions[0]["total_pnl"] == pytest.approx(-3410.0)
-    assert db.get_active_account() == "753687144"
+    assert db.get_active_account() == "100007144"
 
     # and so is the long-term book
     db.activate("999887844")
@@ -443,12 +443,12 @@ def test_resolve_registered_by_nickname_and_tail(tmp_path, monkeypatch):
     import journal.db as db
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "journal.db")
     db.init_db()
-    db.register_account("753687144", "options")
+    db.register_account("100007144", "options")
     db.register_account("999887844", "longterm")
 
     assert db.resolve_registered("longterm") == "999887844"
     assert db.resolve_registered("7844") == "999887844"
-    assert db.resolve_registered("#…7144") == "753687144"
+    assert db.resolve_registered("#…7144") == "100007144"
     assert db.resolve_registered("nope") is None
 
 
@@ -504,11 +504,11 @@ def test_registry_records_which_login_reaches_an_account(tmp_path, monkeypatch):
     import journal.db as db
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "journal.db")
     db.init_db()
-    db.register_account("753687144", "options")
+    db.register_account("100007144", "options")
     db.register_account("111111111", "longterm")
 
-    db.set_account_login("753687144", None)
+    db.set_account_login("100007144", None)
     db.set_account_login("111111111", "longterm")
 
-    assert db.get_account_login("753687144") is None
+    assert db.get_account_login("100007144") is None
     assert db.get_account_login("111111111") == "longterm"

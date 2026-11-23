@@ -7,7 +7,7 @@
 
 The journal syncs option trades via `rh.get_all_option_orders()` with **no account
 filter**. Dante's single Robinhood login holds three accounts — options trading
-(#753687144, individual cash), long-term investing (separate individual account),
+(the options account, individual cash), long-term investing (separate individual account),
 and a Roth IRA. The unfiltered call **merges option orders from all three into one
 pile**, so option trades made in the long-term account get folded into the daily
 P&L used to grade the options-account rules ($100 target / -$75 stop). Numbers are

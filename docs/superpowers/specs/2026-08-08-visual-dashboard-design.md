@@ -12,7 +12,7 @@ separate spec cycle, deliberately deferred.
 The journal is a CLI with a verified ledger and a real quant engine behind it,
 but nothing you look at while trading. The one visual artifact that exists
 (`reports/build_edge_report.py` → `report-full.png`) is a static one-shot HTML
-dump built against account #753687144 — the account Dante no longer trades. Its
+dump built against account the options account — the account Dante no longer trades. Its
 headline conclusion ("your win rate is not the problem, 48.4%") is wrong for the
 book that matters.
 
@@ -50,7 +50,7 @@ The gap is not analysis. It is that nothing exists at the moment of the decision
 `journal/rules.py` was recalibrated 2026-08-05 against #…2157 (41 sessions, 210
 decisions, reconciled to within $7). **Those constants are the dashboard's
 defaults.** They supersede the numbers in `CLAUDE.md`, which were set in April
-for account #753687144 and are stale for this book.
+for account the options account and are stale for this book.
 
 | Constant | Value | Status |
 |---|---|---|
