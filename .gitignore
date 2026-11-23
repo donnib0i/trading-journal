@@ -21,3 +21,7 @@ debug_rh_login.py
 
 # Which account the last command used — local state, not shared history
 last_account
+
+# SQLite temp files
+*.db-shm
+*.db-wal
